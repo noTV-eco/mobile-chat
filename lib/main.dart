@@ -1,4 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+
+import 'i18n/chat_errors.dart';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api/chat_api.dart';
@@ -43,6 +46,7 @@ class _NoemtChatAppState extends State<NoemtChatApp> {
 
   ChatSession? _session;
   bool _checking = true;
+  Object? _startupError;
   ThemeMode _themeMode = ThemeMode.system;
   String? _languageOverride;
 
@@ -53,6 +57,12 @@ class _NoemtChatAppState extends State<NoemtChatApp> {
   }
 
   Future<void> _bootstrap() async {
+    if (mounted) {
+      setState(() {
+        _checking = true;
+        _startupError = null;
+      });
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       final savedTheme = prefs.getString(_prefTheme);
@@ -64,7 +74,9 @@ class _NoemtChatAppState extends State<NoemtChatApp> {
             'dark' => ThemeMode.dark,
             _ => ThemeMode.system,
           };
-          _languageOverride = (savedLang == 'en' || savedLang == 'de') ? savedLang : null;
+          _languageOverride = (savedLang == 'en' || savedLang == 'de')
+              ? savedLang
+              : null;
         });
       }
     } catch (_) {}
@@ -77,8 +89,13 @@ class _NoemtChatAppState extends State<NoemtChatApp> {
           _checking = false;
         });
       }
-    } catch (_) {
-      if (mounted) setState(() => _checking = false);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _checking = false;
+          _startupError = e;
+        });
+      }
     }
   }
 
@@ -86,14 +103,11 @@ class _NoemtChatAppState extends State<NoemtChatApp> {
     setState(() => _themeMode = mode);
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-        _prefTheme,
-        switch (mode) {
-          ThemeMode.light => 'light',
-          ThemeMode.dark => 'dark',
-          ThemeMode.system => 'system',
-        },
-      );
+      await prefs.setString(_prefTheme, switch (mode) {
+        ThemeMode.light => 'light',
+        ThemeMode.dark => 'dark',
+        ThemeMode.system => 'system',
+      });
     } catch (_) {}
   }
 
@@ -115,35 +129,59 @@ class _NoemtChatAppState extends State<NoemtChatApp> {
       accountLang: _languageOverride ?? _session?.language,
     );
 
-    final ready = _session != null && _session!.ssoAuthenticated && _session!.tgAuthorized;
+    final ready =
+        _session != null &&
+        _session!.ssoAuthenticated &&
+        _session!.tgAuthorized;
 
     return MaterialApp(
       title: l10n.t('app_title'),
+      locale: l10n.locale,
+      supportedLocales: const [Locale('en'), Locale('de')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: NoemtChatTheme.light(),
       darkTheme: NoemtChatTheme.dark(),
       themeMode: _themeMode,
       home: _checking
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+          : _startupError != null
+          ? Scaffold(
+              body: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(describeError(_startupError!, l10n)),
+                      TextButton(
+                        onPressed: _bootstrap,
+                        child: Text(l10n.t('retry')),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
           : (!ready
-              ? ChatLoginScreen(
-                  auth: _auth,
-                  l10n: l10n,
-                  initialSession: _session,
-                  onAuthenticated: (s) => setState(() => _session = s),
-                )
-              : ChatHomeScreen(
-                  api: _api,
-                  auth: _auth,
-                  e2ee: _e2ee,
-                  session: _session!,
-                  l10n: l10n,
-                  themeMode: _themeMode,
-                  languageOverride: _languageOverride,
-                  onThemeModeChanged: _setThemeMode,
-                  onLanguageChanged: _setLanguageOverride,
-                  onSessionChanged: (s) => setState(() => _session = s),
-                  enableLiveSocket: widget.enableLiveSocket,
-                )),
+                ? ChatLoginScreen(
+                    auth: _auth,
+                    l10n: l10n,
+                    initialSession: _session,
+                    onAuthenticated: (s) => setState(() => _session = s),
+                  )
+                : ChatHomeScreen(
+                    api: _api,
+                    auth: _auth,
+                    e2ee: _e2ee,
+                    session: _session!,
+                    l10n: l10n,
+                    themeMode: _themeMode,
+                    languageOverride: _languageOverride,
+                    onThemeModeChanged: _setThemeMode,
+                    onLanguageChanged: _setLanguageOverride,
+                    onSessionChanged: (s) => setState(() => _session = s),
+                    enableLiveSocket: widget.enableLiveSocket,
+                  )),
     );
   }
 }

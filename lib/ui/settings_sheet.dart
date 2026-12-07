@@ -39,7 +39,9 @@ class ChatSettingsSheet extends StatelessWidget {
               children: [
                 Text(
                   l10n.t('settings'),
-                  style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 const Spacer(),
                 IconButton(
@@ -53,9 +55,18 @@ class ChatSettingsSheet extends StatelessWidget {
             const SizedBox(height: 8),
             SegmentedButton<ThemeMode>(
               segments: [
-                ButtonSegment(value: ThemeMode.system, label: Text(l10n.t('theme_system'))),
-                ButtonSegment(value: ThemeMode.light, label: Text(l10n.t('theme_light'))),
-                ButtonSegment(value: ThemeMode.dark, label: Text(l10n.t('theme_dark'))),
+                ButtonSegment(
+                  value: ThemeMode.system,
+                  label: Text(l10n.t('theme_system')),
+                ),
+                ButtonSegment(
+                  value: ThemeMode.light,
+                  label: Text(l10n.t('theme_light')),
+                ),
+                ButtonSegment(
+                  value: ThemeMode.dark,
+                  label: Text(l10n.t('theme_dark')),
+                ),
               ],
               selected: {themeMode},
               onSelectionChanged: (sel) => onThemeModeChanged(sel.first),
@@ -93,8 +104,10 @@ class ChatSettingsSheet extends StatelessWidget {
                       title: Text(session.tgUser!.displayName),
                       subtitle: Text(
                         [
-                          if (session.tgUser!.username.isNotEmpty) '@${session.tgUser!.username}',
-                          if (session.tgUser!.phone.isNotEmpty) session.tgUser!.phone,
+                          if (session.tgUser!.username.isNotEmpty)
+                            '@${session.tgUser!.username}',
+                          if (session.tgUser!.phone.isNotEmpty)
+                            session.tgUser!.phone,
                         ].join(' · '),
                       ),
                     ),

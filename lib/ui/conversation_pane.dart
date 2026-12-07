@@ -1,5 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:record/record.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:file_picker/file_picker.dart';
@@ -10,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/chat_api.dart';
 import '../crypto/chat_e2ee.dart';
 import '../i18n/chat_l10n.dart';
+import '../i18n/chat_errors.dart';
 import '../models/chat_models.dart';
 import '../theme.dart';
 import 'widgets/chat_avatar.dart';
@@ -41,6 +46,9 @@ class ConversationPane extends StatefulWidget {
     required this.onSelectTopic,
     required this.onCallAction,
     this.origin = kChatOrigin,
+    this.encryption = const E2eeStatus(),
+    this.messageError,
+    this.onRetry,
   });
 
   final ChatDialog chat;
@@ -62,11 +70,15 @@ class ConversationPane extends StatefulWidget {
   final void Function(ChatMessage msg) onMessageSent;
   final void Function(ChatMessage msg) onMessageEdited;
   final void Function(List<int> msgIds) onMessagesDeleted;
-  final void Function(int msgId, List<MessageReaction> reactions) onReactionsUpdated;
+  final void Function(int msgId, List<MessageReaction> reactions)
+  onReactionsUpdated;
   final VoidCallback onConfigureE2ee;
   final ValueChanged<int> onSelectTopic;
   final Future<void> Function(String action, {bool? muted}) onCallAction;
   final String origin;
+  final E2eeStatus encryption;
+  final String? messageError;
+  final VoidCallback? onRetry;
 
   @override
   State<ConversationPane> createState() => _ConversationPaneState();
@@ -104,12 +116,31 @@ class _ConversationPaneState extends State<ConversationPane> {
   void initState() {
     super.initState();
     _decryptVisibleMessages();
+    _scrollToLatest();
+  }
+
+  void _scrollToLatest() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scrollCtrl.hasClients) {
+        _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
+      }
+    });
   }
 
   @override
   void didUpdateWidget(covariant ConversationPane oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.chat.key != widget.chat.key) {
+    if (widget.messages.isNotEmpty &&
+        (oldWidget.messages.isEmpty ||
+            (oldWidget.messages.last.id != widget.messages.last.id &&
+                (!_scrollCtrl.hasClients ||
+                    _scrollCtrl.position.extentAfter < 160)))) {
+      _scrollToLatest();
+    }
+    if (oldWidget.chat.key != widget.chat.key ||
+        oldWidget.activeTopicId != widget.activeTopicId) {
+      _inputCtrl.clear();
+      _decryptedCache.clear();
       _replyTo = null;
       _editing = null;
       _attachment = null;
@@ -137,7 +168,7 @@ class _ConversationPaneState extends State<ConversationPane> {
     var updated = false;
     for (final m in widget.messages) {
       if (!ChatE2eeService.isEncryptedText(m.displayText)) continue;
-      final cacheKey = '${m.id}:$passHash';
+      final cacheKey = '${m.id}:${m.displayText}:$passHash';
       if (_decryptedCache.containsKey(cacheKey)) continue;
       final clear = await widget.e2ee.decrypt(m.displayText, pass);
       _decryptedCache[cacheKey] = clear;
@@ -149,7 +180,7 @@ class _ConversationPaneState extends State<ConversationPane> {
   String? _decryptedFor(ChatMessage msg) {
     final pass = widget.e2ee.activePassphrase(widget.chat.key);
     if (pass == null || pass.isEmpty) return null;
-    return _decryptedCache['${msg.id}:${pass.hashCode}'];
+    return _decryptedCache['${msg.id}:${msg.displayText}:${pass.hashCode}'];
   }
 
   Future<void> _stopAudio() async {
@@ -185,13 +216,16 @@ class _ConversationPaneState extends State<ConversationPane> {
         });
       }
       unawaited(
-        _audioPlayer!.play().then((_) {
-          if (mounted && _playingMsgId == msg.id) {
-            setState(() => _isPlayingAudio = false);
-          }
-        }).catchError((_) {
-          if (mounted) setState(() => _isPlayingAudio = false);
-        }),
+        _audioPlayer!
+            .play()
+            .then((_) {
+              if (mounted && _playingMsgId == msg.id) {
+                setState(() => _isPlayingAudio = false);
+              }
+            })
+            .catchError((_) {
+              if (mounted) setState(() => _isPlayingAudio = false);
+            }),
       );
     } catch (_) {
       if (mounted) setState(() => _isPlayingAudio = false);
@@ -204,6 +238,95 @@ class _ConversationPaneState extends State<ConversationPane> {
     if (now.difference(_lastTypingSent) > const Duration(seconds: 4)) {
       _lastTypingSent = now;
       widget.api.sendTyping(widget.chat.chatId, threadId: _effectiveThreadId);
+    }
+  }
+
+  Future<void> _recordVoice() async {
+    if (_sending) return;
+    final recorder = AudioRecorder();
+    String? recordingPath;
+    setState(() => _sending = true);
+    try {
+      if (!await recorder.hasPermission()) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(widget.l10n.t('microphone_denied'))),
+          );
+        }
+        return;
+      }
+      final directory = await getTemporaryDirectory();
+      recordingPath =
+          '${directory.path}/chat-voice-${DateTime.now().microsecondsSinceEpoch}.m4a';
+      await recorder.start(
+        const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 64000),
+        path: recordingPath,
+      );
+      final started = DateTime.now();
+      if (!mounted) return;
+      final send = await showModalBottomSheet<bool>(
+        context: context,
+        isDismissible: false,
+        enableDrag: false,
+        builder: (ctx) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.mic, size: 40),
+                const SizedBox(height: 12),
+                Text(widget.l10n.t('recording_voice')),
+                const SizedBox(height: 16),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: Text(widget.l10n.t('cancel')),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: Text(widget.l10n.t('send_message')),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await recorder.stop();
+      if (send != true || !mounted) return;
+      final bytes = await File(recordingPath).readAsBytes();
+      if (bytes.length > 12 * 1024 * 1024) {
+        throw const ChatApiException(413, '', code: 'too_large');
+      }
+      final sent = await widget.api.sendVoiceMessage(
+        widget.chat.chatId,
+        fileBase64: base64Encode(bytes),
+        duration: DateTime.now().difference(started).inSeconds,
+        threadId: _effectiveThreadId,
+        replyTo: _replyTo?.id ?? 0,
+      );
+      if (mounted && sent != null) {
+        widget.onMessageSent(sent);
+        setState(() => _replyTo = null);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(describeError(e, widget.l10n))));
+      }
+    } finally {
+      await recorder.dispose();
+      if (recordingPath != null) {
+        try {
+          await File(recordingPath).delete();
+        } catch (_) {}
+      }
+      if (mounted) setState(() => _sending = false);
     }
   }
 
@@ -220,9 +343,8 @@ class _ConversationPaneState extends State<ConversationPane> {
       if (bytes == null) return;
       if (bytes.length > 12 * 1024 * 1024) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.t('file_too_large'))),
-          );
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(l10n.t('file_too_large'))));
         }
         return;
       }
@@ -245,33 +367,44 @@ class _ConversationPaneState extends State<ConversationPane> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(describeError(e, widget.l10n))));
       }
     }
   }
 
   Future<void> _send() async {
     final rawText = _inputCtrl.text.trim();
-    if (rawText.isEmpty && _attachment == null) return;
+    if (_sending || (rawText.isEmpty && _attachment == null)) return;
     setState(() => _sending = true);
     try {
-      String outgoingText = rawText;
-      final e2eePass = widget.e2ee.activePassphrase(widget.chat.key);
-      if (outgoingText.isNotEmpty && e2eePass != null && e2eePass.isNotEmpty) {
-        outgoingText = await widget.e2ee.encrypt(outgoingText, e2eePass);
-      }
+      final outgoingText = rawText;
+      final status = await widget.api.fetchE2eeStatus(
+        widget.chat.chatId,
+        threadId: _effectiveThreadId,
+      );
 
       if (_editing != null) {
-        final edited = await widget.api.editMessage(widget.chat.chatId, _editing!.id, outgoingText);
+        final edited = await widget.api.editMessage(
+          widget.chat.chatId,
+          _editing!.id,
+          outgoingText,
+          threadId: _effectiveThreadId,
+          e2ee: _editing!.isEncrypted,
+        );
         if (edited != null) widget.onMessageEdited(edited);
         _editing = null;
       } else {
         final sent = await widget.api.sendMessage(
           widget.chat.chatId,
           text: outgoingText,
+          e2ee: status.enabled,
           threadId: _effectiveThreadId,
           replyTo: _replyTo?.id ?? 0,
-          fileBase64: _attachment != null ? base64Encode(_attachment!.bytes) : null,
+          fileBase64: _attachment != null
+              ? base64Encode(_attachment!.bytes)
+              : null,
           fileName: _attachment?.name,
         );
         if (sent != null) widget.onMessageSent(sent);
@@ -281,7 +414,9 @@ class _ConversationPaneState extends State<ConversationPane> {
       _inputCtrl.clear();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(describeError(e, widget.l10n))));
       }
     } finally {
       if (mounted) setState(() => _sending = false);
@@ -290,7 +425,9 @@ class _ConversationPaneState extends State<ConversationPane> {
 
   Future<void> _toggleReaction(ChatMessage msg, String emoji) async {
     final normalized = emoji == '❤️' ? '❤' : emoji;
-    final alreadyChosen = msg.reactions.any((r) => r.chosen && (r.emoji == normalized || r.emoji == emoji));
+    final alreadyChosen = msg.reactions.any(
+      (r) => r.chosen && (r.emoji == normalized || r.emoji == emoji),
+    );
     try {
       final reactions = await widget.api.react(
         widget.chat.chatId,
@@ -303,7 +440,9 @@ class _ConversationPaneState extends State<ConversationPane> {
       widget.onReactionsUpdated(msg.id, reactions);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(describeError(e, widget.l10n))));
       }
     }
   }
@@ -316,8 +455,14 @@ class _ConversationPaneState extends State<ConversationPane> {
         title: Text(l10n.t('delete_message_title')),
         content: Text(l10n.t('delete_message_confirm')),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(l10n.t('cancel'))),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: Text(l10n.t('delete'))),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(l10n.t('cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(l10n.t('delete')),
+          ),
         ],
       ),
     );
@@ -327,7 +472,9 @@ class _ConversationPaneState extends State<ConversationPane> {
       widget.onMessagesDeleted([msg.id]);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(describeError(e, widget.l10n))));
       }
     }
   }
@@ -354,7 +501,10 @@ class _ConversationPaneState extends State<ConversationPane> {
                       Padding(
                         padding: const EdgeInsets.only(right: 6),
                         child: ActionChip(
-                          label: Text(emoji, style: const TextStyle(fontSize: 18)),
+                          label: Text(
+                            emoji,
+                            style: const TextStyle(fontSize: 18),
+                          ),
                           onPressed: () {
                             Navigator.of(ctx).pop();
                             _toggleReaction(msg, emoji);
@@ -398,16 +548,23 @@ class _ConversationPaneState extends State<ConversationPane> {
                     Navigator.of(ctx).pop();
                     await Clipboard.setData(ClipboardData(text: effectiveText));
                     if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.t('copied'))));
+                      ScaffoldMessenger.of(
+                        context,
+                      ).showSnackBar(SnackBar(content: Text(l10n.t('copied'))));
                     }
                   },
                 ),
               if (msg.canDelete)
                 ListTile(
-                  leading: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.error),
+                  leading: Icon(
+                    Icons.delete_outline,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
                   title: Text(
                     l10n.t('delete'),
-                    style: TextStyle(color: Theme.of(context).colorScheme.error),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
                   ),
                   onTap: () {
                     Navigator.of(ctx).pop();
@@ -423,8 +580,30 @@ class _ConversationPaneState extends State<ConversationPane> {
 
   Future<void> _openStickerSheet() async {
     final l10n = widget.l10n;
-    const quickEmojis = ['👍', '❤️', '😂', '🔥', '🎉', '🙌', '😍', '🤔', '🙏', '✨', '😎', '🥳'];
-    final packs = await widget.api.fetchStickerPacks();
+    const quickEmojis = [
+      '👍',
+      '❤️',
+      '😂',
+      '🔥',
+      '🎉',
+      '🙌',
+      '😍',
+      '🤔',
+      '🙏',
+      '✨',
+      '😎',
+      '🥳',
+    ];
+    List<StickerPack> packs;
+    try {
+      packs = (await widget.api.fetchStickerLibrary()).packs;
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(describeError(e, l10n))));
+      }
+      return;
+    }
     if (!mounted) return;
     showModalBottomSheet<void>(
       context: context,
@@ -435,7 +614,10 @@ class _ConversationPaneState extends State<ConversationPane> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(l10n.t('stickers_emoji'), style: Theme.of(ctx).textTheme.titleMedium),
+              Text(
+                l10n.t('stickers_emoji'),
+                style: Theme.of(ctx).textTheme.titleMedium,
+              ),
               const SizedBox(height: 10),
               Wrap(
                 spacing: 8,
@@ -452,10 +634,16 @@ class _ConversationPaneState extends State<ConversationPane> {
                 ],
               ),
               const Divider(height: 24),
-              Text(l10n.t('sticker_packs'), style: Theme.of(ctx).textTheme.labelLarge),
+              Text(
+                l10n.t('sticker_packs'),
+                style: Theme.of(ctx).textTheme.labelLarge,
+              ),
               const SizedBox(height: 8),
               if (packs.isEmpty)
-                Text(l10n.t('no_sticker_packs'), style: Theme.of(ctx).textTheme.bodySmall)
+                Text(
+                  l10n.t('no_sticker_packs'),
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                )
               else
                 SizedBox(
                   height: 140,
@@ -470,7 +658,9 @@ class _ConversationPaneState extends State<ConversationPane> {
                         trailing: Text('${pack.count}'),
                         onTap: () async {
                           Navigator.of(ctx).pop();
-                          final items = await widget.api.fetchStickerPackItems(pack.shortName);
+                          final items = await widget.api.fetchStickerPackItems(
+                            pack.shortName,
+                          );
                           if (!mounted || items.isEmpty) return;
                           final sent = await widget.api.sendSticker(
                             widget.chat.chatId,
@@ -499,7 +689,9 @@ class _ConversationPaneState extends State<ConversationPane> {
         query,
         threadId: _effectiveThreadId,
       );
-      if (mounted) setState(() => _searchMatches = res);
+      if (mounted && _searchCtrl.text.trim() == query.trim()) {
+        setState(() => _searchMatches = res);
+      }
     } catch (_) {
       if (mounted) setState(() => _searchMatches = const []);
     } finally {
@@ -517,7 +709,10 @@ class _ConversationPaneState extends State<ConversationPane> {
             Center(
               child: InteractiveViewer(
                 child: CachedNetworkImage(
-                  imageUrl: msg.mediaUrl(widget.chat.chatId, origin: widget.origin),
+                  imageUrl: msg.mediaUrl(
+                    widget.chat.chatId,
+                    origin: widget.origin,
+                  ),
                   httpHeaders: widget.api.auth.authHeaders(),
                   fit: BoxFit.contain,
                 ),
@@ -541,7 +736,7 @@ class _ConversationPaneState extends State<ConversationPane> {
   Widget build(BuildContext context) {
     final l10n = widget.l10n;
     final theme = Theme.of(context);
-    final e2eeUnlocked = widget.e2ee.isUnlocked(widget.chat.key);
+    final e2eeUnlocked = widget.encryption.enabled;
     final call = widget.info.call;
 
     return Column(
@@ -584,7 +779,9 @@ class _ConversationPaneState extends State<ConversationPane> {
                                 widget.chat.title,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                               Text(
                                 widget.typingSender != null
@@ -604,10 +801,16 @@ class _ConversationPaneState extends State<ConversationPane> {
                       ),
                     ),
                     IconButton(
-                      tooltip: l10n.t('e2ee_title'),
+                      tooltip: l10n.t(
+                        widget.encryption.enabled ? 'e2ee_on' : 'e2ee_off',
+                      ),
                       icon: Icon(
-                        e2eeUnlocked ? Icons.lock_open_rounded : Icons.lock_outline_rounded,
-                        color: e2eeUnlocked ? NoemtChatTheme.e2eeUnlocked : null,
+                        e2eeUnlocked
+                            ? Icons.lock_open_rounded
+                            : Icons.lock_outline_rounded,
+                        color: e2eeUnlocked
+                            ? NoemtChatTheme.e2eeUnlocked
+                            : null,
                       ),
                       onPressed: widget.onConfigureE2ee,
                     ),
@@ -624,7 +827,9 @@ class _ConversationPaneState extends State<ConversationPane> {
                     ),
                     IconButton(
                       tooltip: l10n.t('room_details'),
-                      icon: Icon(widget.infoOpen ? Icons.info : Icons.info_outline),
+                      icon: Icon(
+                        widget.infoOpen ? Icons.info : Icons.info_outline,
+                      ),
                       onPressed: widget.onToggleInfo,
                     ),
                   ],
@@ -633,21 +838,35 @@ class _ConversationPaneState extends State<ConversationPane> {
               if (call.active)
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
+                  ),
                   color: NoemtChatTheme.e2eeUnlocked.withValues(alpha: 0.14),
                   child: Row(
                     children: [
-                      const Icon(Icons.spatial_audio_off, size: 18, color: NoemtChatTheme.e2eeUnlocked),
+                      const Icon(
+                        Icons.spatial_audio_off,
+                        size: 18,
+                        color: NoemtChatTheme.e2eeUnlocked,
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           '${l10n.t('call_active')}${call.participantsCount > 0 ? ' · ${call.participantsCount} ${l10n.t('call_participants')}' : ''}',
-                          style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                       TextButton(
-                        onPressed: () => widget.onCallAction(call.joined ? 'leave' : 'join'),
-                        child: Text(call.joined ? l10n.t('call_leave') : l10n.t('call_join')),
+                        onPressed: () =>
+                            widget.onCallAction(call.joined ? 'leave' : 'join'),
+                        child: Text(
+                          call.joined
+                              ? l10n.t('call_leave')
+                              : l10n.t('call_join'),
+                        ),
                       ),
                     ],
                   ),
@@ -657,7 +876,10 @@ class _ConversationPaneState extends State<ConversationPane> {
                   height: 44,
                   child: ListView(
                     scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 4,
+                    ),
                     children: [
                       ChoiceChip(
                         label: Text(l10n.t('all_topics')),
@@ -695,7 +917,9 @@ class _ConversationPaneState extends State<ConversationPane> {
                                   child: SizedBox(
                                     width: 16,
                                     height: 16,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
                                   ),
                                 )
                               : null,
@@ -712,12 +936,19 @@ class _ConversationPaneState extends State<ConversationPane> {
                               return ListTile(
                                 dense: true,
                                 title: Text(
-                                  m.displayText.isNotEmpty ? m.displayText : l10n.mediaLabel(m.mediaType),
+                                  m.displayText.isNotEmpty
+                                      ? m.displayText
+                                      : l10n.mediaLabel(m.mediaType),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
-                                subtitle: Text(m.senderName.isNotEmpty ? m.senderName : _fmtTime(m.date)),
-                                onTap: () => setState(() => _highlightedMsgId = m.id),
+                                subtitle: Text(
+                                  m.senderName.isNotEmpty
+                                      ? m.senderName
+                                      : _fmtTime(m.date),
+                                ),
+                                onTap: () =>
+                                    setState(() => _highlightedMsgId = m.id),
                               );
                             },
                           ),
@@ -731,52 +962,81 @@ class _ConversationPaneState extends State<ConversationPane> {
         ),
         // Message Timeline
         Expanded(
-          child: widget.loadingMessages && widget.messages.isEmpty
+          child: widget.messageError != null
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(widget.messageError!),
+                      TextButton(
+                        onPressed: widget.onRetry,
+                        child: Text(l10n.t('retry')),
+                      ),
+                    ],
+                  ),
+                )
+              : widget.loadingMessages && widget.messages.isEmpty
               ? Center(child: Text(l10n.t('loading_messages')))
               : widget.messages.isEmpty
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.chat_bubble_outline, size: 42, color: theme.hintColor),
-                            const SizedBox(height: 12),
-                            Text(l10n.t('no_messages'), style: theme.textTheme.titleMedium),
-                            const SizedBox(height: 4),
-                            Text(l10n.t('start_conversation_hint'), style: theme.textTheme.bodySmall),
-                          ],
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.chat_bubble_outline,
+                          size: 42,
+                          color: theme.hintColor,
                         ),
-                      ),
-                    )
-                  : ListView.builder(
-                      controller: _scrollCtrl,
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-                      itemCount: widget.messages.length + (widget.hasMore ? 1 : 0),
-                      itemBuilder: (ctx, index) {
-                        if (widget.hasMore && index == 0) {
-                          return Center(
-                            child: Padding(
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: OutlinedButton(
-                                onPressed: widget.onLoadOlder,
-                                child: Text(l10n.t('load_older')),
-                              ),
-                            ),
-                          );
-                        }
-                        final msgIndex = widget.hasMore ? index - 1 : index;
-                        final msg = widget.messages[msgIndex];
-                        final prev = msgIndex > 0 ? widget.messages[msgIndex - 1] : null;
-                        final showDate = prev == null || !_sameDay(prev.date, msg.date);
-                        return Column(
-                          children: [
-                            if (showDate) _buildDatePill(msg.date),
-                            _buildMessageRow(msg),
-                          ],
-                        );
-                      },
+                        const SizedBox(height: 12),
+                        Text(
+                          l10n.t('no_messages'),
+                          style: theme.textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          l10n.t('start_conversation_hint'),
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ],
                     ),
+                  ),
+                )
+              : ListView.builder(
+                  controller: _scrollCtrl,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 14,
+                  ),
+                  itemCount: widget.messages.length + (widget.hasMore ? 1 : 0),
+                  itemBuilder: (ctx, index) {
+                    if (widget.hasMore && index == 0) {
+                      return Center(
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: OutlinedButton(
+                            onPressed: widget.onLoadOlder,
+                            child: Text(l10n.t('load_older')),
+                          ),
+                        ),
+                      );
+                    }
+                    final msgIndex = widget.hasMore ? index - 1 : index;
+                    final msg = widget.messages[msgIndex];
+                    final prev = msgIndex > 0
+                        ? widget.messages[msgIndex - 1]
+                        : null;
+                    final showDate =
+                        prev == null || !_sameDay(prev.date, msg.date);
+                    return Column(
+                      children: [
+                        if (showDate) _buildDatePill(msg.date),
+                        _buildMessageRow(msg),
+                      ],
+                    );
+                  },
+                ),
         ),
         // Composer or Read-Only Bar
         const Divider(height: 1),
@@ -804,7 +1064,8 @@ class _ConversationPaneState extends State<ConversationPane> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.7),
+          color: Theme.of(context).colorScheme.surfaceContainerHighest
+              .withValues(alpha: 0.7),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Text(label, style: Theme.of(context).textTheme.labelSmall),
@@ -823,7 +1084,9 @@ class _ConversationPaneState extends State<ConversationPane> {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
             decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.55),
+              color: theme.colorScheme.surfaceContainerHighest.withValues(
+                alpha: 0.55,
+              ),
               borderRadius: BorderRadius.circular(12),
             ),
             child: Text(
@@ -837,16 +1100,20 @@ class _ConversationPaneState extends State<ConversationPane> {
     }
 
     final isOut = msg.out;
-    final isGroupLike = widget.chat.kind == ChatKind.group || widget.chat.kind == ChatKind.wa;
+    final isGroupLike =
+        widget.chat.kind == ChatKind.group || widget.chat.kind == ChatKind.wa;
     final highlighted = _highlightedMsgId == msg.id;
-    final isEncrypted = ChatE2eeService.isEncryptedText(msg.displayText);
+    final isEncrypted =
+        msg.isLockedE2ee || ChatE2eeService.isEncryptedText(msg.displayText);
     final decrypted = isEncrypted ? _decryptedFor(msg) : null;
 
     final bubbleColor = highlighted
         ? theme.colorScheme.primaryContainer
         : (isOut
-            ? theme.colorScheme.primary.withValues(alpha: theme.brightness == Brightness.dark ? 0.28 : 0.14)
-            : theme.colorScheme.surface);
+              ? theme.colorScheme.primary.withValues(
+                  alpha: theme.brightness == Brightness.dark ? 0.28 : 0.14,
+                )
+              : theme.colorScheme.surface);
 
     final senderColor = NoemtChatTheme.senderColor(
       msg.senderId.isNotEmpty ? msg.senderId : msg.senderName,
@@ -890,10 +1157,20 @@ class _ConversationPaneState extends State<ConversationPane> {
               if (msg.replyPreview != null)
                 Container(
                   margin: const EdgeInsets.only(bottom: 6),
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
-                    color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.55),
-                    border: Border(left: BorderSide(color: theme.colorScheme.primary, width: 3)),
+                    color: theme.colorScheme.surfaceContainerHighest.withValues(
+                      alpha: 0.55,
+                    ),
+                    border: Border(
+                      left: BorderSide(
+                        color: theme.colorScheme.primary,
+                        width: 3,
+                      ),
+                    ),
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Column(
@@ -901,7 +1178,9 @@ class _ConversationPaneState extends State<ConversationPane> {
                     children: [
                       Text(
                         msg.replyPreview!.senderName,
-                        style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w700),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                       Text(
                         msg.replyPreview!.text,
@@ -931,11 +1210,17 @@ class _ConversationPaneState extends State<ConversationPane> {
                         onTap: () => _toggleReaction(msg, r.emoji),
                         borderRadius: BorderRadius.circular(12),
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
                           decoration: BoxDecoration(
                             color: r.chosen
-                                ? theme.colorScheme.primary.withValues(alpha: 0.22)
-                                : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.7),
+                                ? theme.colorScheme.primary.withValues(
+                                    alpha: 0.22,
+                                  )
+                                : theme.colorScheme.surfaceContainerHighest
+                                      .withValues(alpha: 0.7),
                             borderRadius: BorderRadius.circular(12),
                             border: r.chosen
                                 ? Border.all(color: theme.colorScheme.primary)
@@ -968,13 +1253,18 @@ class _ConversationPaneState extends State<ConversationPane> {
                   if (msg.edited)
                     Padding(
                       padding: const EdgeInsets.only(right: 4),
-                      child: Text(l10n.t('edited'), style: theme.textTheme.labelSmall),
+                      child: Text(
+                        l10n.t('edited'),
+                        style: theme.textTheme.labelSmall,
+                      ),
                     ),
                   Text(_fmtTime(msg.date), style: theme.textTheme.labelSmall),
                   if (isOut) ...[
                     const SizedBox(width: 4),
                     Icon(
-                      msg.id <= widget.chat.readOutboxMaxId ? Icons.done_all : Icons.done,
+                      msg.id <= widget.chat.readOutboxMaxId
+                          ? Icons.done_all
+                          : Icons.done,
                       size: 14,
                       color: msg.id <= widget.chat.readOutboxMaxId
                           ? theme.colorScheme.primary
@@ -992,7 +1282,9 @@ class _ConversationPaneState extends State<ConversationPane> {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
-        mainAxisAlignment: isOut ? MainAxisAlignment.end : MainAxisAlignment.start,
+        mainAxisAlignment: isOut
+            ? MainAxisAlignment.end
+            : MainAxisAlignment.start,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           if (!isOut && isGroupLike) ...[
@@ -1022,12 +1314,18 @@ class _ConversationPaneState extends State<ConversationPane> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Icon(Icons.lock_outline, size: 16, color: NoemtChatTheme.e2eeGold),
+        const Icon(
+          Icons.lock_outline,
+          size: 16,
+          color: NoemtChatTheme.e2eeGold,
+        ),
         const SizedBox(width: 6),
         Flexible(
           child: Text(
             l10n.t('e2ee_locked'),
-            style: theme.textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic),
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontStyle: FontStyle.italic,
+            ),
           ),
         ),
         const SizedBox(width: 8),
@@ -1063,14 +1361,20 @@ class _ConversationPaneState extends State<ConversationPane> {
                 maxHeight: isSticker ? 160 : 280,
               ),
               child: CachedNetworkImage(
-                imageUrl: msg.mediaUrl(widget.chat.chatId, thumb: !isSticker, origin: widget.origin),
+                imageUrl: msg.mediaUrl(
+                  widget.chat.chatId,
+                  thumb: !isSticker,
+                  origin: widget.origin,
+                ),
                 httpHeaders: headers,
                 fit: BoxFit.cover,
                 placeholder: (_, _) => Container(
                   width: 140,
                   height: 110,
                   color: theme.colorScheme.surfaceContainerHighest,
-                  child: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                  child: const Center(
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
                 ),
                 errorWidget: (_, _, _) => Container(
                   padding: const EdgeInsets.all(14),
@@ -1078,11 +1382,17 @@ class _ConversationPaneState extends State<ConversationPane> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(isSticker ? Icons.emoji_emotions_outlined : Icons.photo_outlined),
+                      Icon(
+                        isSticker
+                            ? Icons.emoji_emotions_outlined
+                            : Icons.photo_outlined,
+                      ),
                       const SizedBox(width: 8),
-                      Text(isSticker && msg.stickerEmoji.isNotEmpty
-                          ? msg.stickerEmoji
-                          : l10n.mediaLabel(msg.mediaType)),
+                      Text(
+                        isSticker && msg.stickerEmoji.isNotEmpty
+                            ? msg.stickerEmoji
+                            : l10n.mediaLabel(msg.mediaType),
+                      ),
                     ],
                   ),
                 ),
@@ -1096,13 +1406,16 @@ class _ConversationPaneState extends State<ConversationPane> {
     if (msg.mediaType == 'voice' || msg.mediaType == 'audio') {
       final playing = _playingMsgId == msg.id && _isPlayingAudio;
       final durSec = msg.mediaDuration.round();
-      final durText = '${durSec ~/ 60}:${(durSec % 60).toString().padLeft(2, '0')}';
+      final durText =
+          '${durSec ~/ 60}:${(durSec % 60).toString().padLeft(2, '0')}';
       return Padding(
         padding: const EdgeInsets.only(bottom: 6),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+            color: theme.colorScheme.surfaceContainerHighest.withValues(
+              alpha: 0.6,
+            ),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Row(
@@ -1117,7 +1430,10 @@ class _ConversationPaneState extends State<ConversationPane> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(l10n.mediaLabel(msg.mediaType), style: theme.textTheme.labelMedium),
+                  Text(
+                    l10n.mediaLabel(msg.mediaType),
+                    style: theme.textTheme.labelMedium,
+                  ),
                   Text(durText, style: theme.textTheme.labelSmall),
                 ],
               ),
@@ -1138,7 +1454,9 @@ class _ConversationPaneState extends State<ConversationPane> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+          color: theme.colorScheme.surfaceContainerHighest.withValues(
+            alpha: 0.6,
+          ),
           borderRadius: BorderRadius.circular(10),
         ),
         child: Row(
@@ -1148,7 +1466,9 @@ class _ConversationPaneState extends State<ConversationPane> {
             const SizedBox(width: 8),
             Flexible(
               child: Text(
-                msg.fileName.isNotEmpty ? msg.fileName : l10n.mediaLabel(msg.mediaType),
+                msg.fileName.isNotEmpty
+                    ? msg.fileName
+                    : l10n.mediaLabel(msg.mediaType),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.labelMedium,
@@ -1172,9 +1492,14 @@ class _ConversationPaneState extends State<ConversationPane> {
             if (_replyTo != null || _editing != null || _attachment != null)
               Container(
                 margin: const EdgeInsets.only(bottom: 6),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
                 decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+                  color: theme.colorScheme.surfaceContainerHighest.withValues(
+                    alpha: 0.6,
+                  ),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Row(
@@ -1182,7 +1507,9 @@ class _ConversationPaneState extends State<ConversationPane> {
                     Icon(
                       _editing != null
                           ? Icons.edit
-                          : (_attachment != null ? Icons.attach_file : Icons.reply),
+                          : (_attachment != null
+                                ? Icons.attach_file
+                                : Icons.reply),
                       size: 16,
                     ),
                     const SizedBox(width: 8),
@@ -1191,8 +1518,8 @@ class _ConversationPaneState extends State<ConversationPane> {
                         _editing != null
                             ? '${l10n.t('editing_message')}: ${_editing!.displayText}'
                             : (_attachment != null
-                                ? '${l10n.t('attachment_ready')}: ${_attachment!.name}'
-                                : '${l10n.t('replying_to')} ${_replyTo!.senderName.isNotEmpty ? _replyTo!.senderName : l10n.t('you')}: ${_replyTo!.displayText}'),
+                                  ? '${l10n.t('attachment_ready')}: ${_attachment!.name}'
+                                  : '${l10n.t('replying_to')} ${_replyTo!.senderName.isNotEmpty ? _replyTo!.senderName : l10n.t('you')}: ${_replyTo!.displayText}'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodySmall,
@@ -1213,15 +1540,27 @@ class _ConversationPaneState extends State<ConversationPane> {
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                IconButton(
+                PopupMenuButton<String>(
                   tooltip: l10n.t('attach_file'),
-                  icon: const Icon(Icons.attach_file),
-                  onPressed: _sending ? null : () => _pickAttachment(),
-                ),
-                IconButton(
-                  tooltip: l10n.t('stickers_emoji'),
-                  icon: const Icon(Icons.emoji_emotions_outlined),
-                  onPressed: _sending ? null : _openStickerSheet,
+                  enabled: !_sending,
+                  icon: const Icon(Icons.add_circle_outline),
+                  onSelected: (value) {
+                    if (value == 'file') {
+                      _pickAttachment();
+                    } else {
+                      _openStickerSheet();
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: 'file',
+                      child: Text(l10n.t('attach_file')),
+                    ),
+                    PopupMenuItem(
+                      value: 'emoji',
+                      child: Text(l10n.t('stickers_emoji')),
+                    ),
+                  ],
                 ),
                 Expanded(
                   child: TextField(
@@ -1236,7 +1575,10 @@ class _ConversationPaneState extends State<ConversationPane> {
                       hintText: e2eeUnlocked
                           ? '🔒 ${l10n.t('message_hint')}'
                           : l10n.t('message_hint'),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
                     ),
                   ),
                 ),
@@ -1244,7 +1586,7 @@ class _ConversationPaneState extends State<ConversationPane> {
                 IconButton(
                   tooltip: l10n.t('send_voice'),
                   icon: const Icon(Icons.mic_none),
-                  onPressed: _sending ? null : () => _pickAttachment(audioOnly: true),
+                  onPressed: _sending ? null : _recordVoice,
                 ),
                 IconButton.filled(
                   tooltip: l10n.t('send_message'),
@@ -1267,16 +1609,20 @@ class _ConversationPaneState extends State<ConversationPane> {
 
   String _chatSubtitle() {
     final l10n = widget.l10n;
-    final count = widget.info.membersCount > 0 ? widget.info.membersCount : widget.chat.membersCount;
+    final count = widget.info.membersCount > 0
+        ? widget.info.membersCount
+        : widget.chat.membersCount;
     return switch (widget.chat.kind) {
       ChatKind.wa => l10n.t('wa_bridge'),
       ChatKind.dm => l10n.t('direct_message'),
-      ChatKind.channel => count > 0
-          ? '${l10n.t('channel')} · $count ${l10n.t('subscribers_count')}'
-          : l10n.t('channel'),
-      ChatKind.group => count > 0
-          ? '${widget.chat.isForum ? l10n.t('forum') : l10n.t('group')} · $count ${l10n.t('members_count')}'
-          : (widget.chat.isForum ? l10n.t('forum') : l10n.t('group')),
+      ChatKind.channel =>
+        count > 0
+            ? '${l10n.t('channel')} · $count ${l10n.t('subscribers_count')}'
+            : l10n.t('channel'),
+      ChatKind.group =>
+        count > 0
+            ? '${widget.chat.isForum ? l10n.t('forum') : l10n.t('group')} · $count ${l10n.t('members_count')}'
+            : (widget.chat.isForum ? l10n.t('forum') : l10n.t('group')),
     };
   }
 
@@ -1293,7 +1639,9 @@ class _ConversationPaneState extends State<ConversationPane> {
     final today = DateTime(now.year, now.month, now.day);
     final target = DateTime(dt.year, dt.month, dt.day);
     if (target == today) return widget.l10n.t('today');
-    if (target == today.subtract(const Duration(days: 1))) return widget.l10n.t('yesterday');
+    if (target == today.subtract(const Duration(days: 1))) {
+      return widget.l10n.t('yesterday');
+    }
     return '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
   }
 

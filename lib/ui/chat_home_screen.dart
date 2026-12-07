@@ -6,6 +6,7 @@ import '../api/chat_api.dart';
 import '../auth/chat_auth.dart';
 import '../crypto/chat_e2ee.dart';
 import '../i18n/chat_l10n.dart';
+import '../i18n/chat_errors.dart';
 import '../models/chat_models.dart';
 import '../services/chat_notifications.dart';
 import '../services/chat_ws_service.dart';
@@ -49,10 +50,12 @@ class ChatHomeScreen extends StatefulWidget {
   State<ChatHomeScreen> createState() => _ChatHomeScreenState();
 }
 
-class _ChatHomeScreenState extends State<ChatHomeScreen> {
+class _ChatHomeScreenState extends State<ChatHomeScreen>
+    with WidgetsBindingObserver {
   final _searchCtrl = TextEditingController();
 
-  late final ChatWsService _ws = widget.wsService ?? ChatWsService(auth: widget.auth);
+  late final ChatWsService _ws =
+      widget.wsService ?? ChatWsService(auth: widget.auth);
   late final bool _ownsWs = widget.wsService == null;
   StreamSubscription<ChatWsEvent>? _wsEventSub;
   StreamSubscription<WsConnectionState>? _wsStateSub;
@@ -61,9 +64,22 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
   ChatFilter _filter = ChatFilter.all;
   String _searchQuery = '';
   bool _loadingChats = true;
+  String? _chatsError;
+  String? _messagesError;
+  int _selectionVersion = 0;
+  StreamSubscription<String>? _notificationSub;
   List<ChatDialog> _chats = const [];
   List<ChatDialog> _archivedChats = const [];
-  List<String> _availableReactions = const ['👍', '❤', '😂', '🔥', '🎉', '😢', '🙏', '👀'];
+  List<String> _availableReactions = const [
+    '👍',
+    '❤',
+    '😂',
+    '🔥',
+    '🎉',
+    '😢',
+    '🙏',
+    '👀',
+  ];
 
   ChatDialog? _activeChat;
   int _activeTopicId = 0;
@@ -73,6 +89,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
   ChatInfoBundle _activeInfo = const ChatInfoBundle();
   bool _loadingInfo = false;
   bool _infoOpen = false;
+  E2eeStatus _activeE2ee = const E2eeStatus();
 
   // chatKey -> senderName currently typing
   final Map<String, String> _typingByChat = {};
@@ -81,6 +98,10 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _notificationSub = ChatNotifications.instance.taps.listen(
+      _openNotification,
+    );
     _loadInitial();
     if (widget.enableLiveSocket) {
       _wsEventSub = _ws.events.listen(_handleWsEvent);
@@ -93,6 +114,8 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _notificationSub?.cancel();
     _searchCtrl.dispose();
     _wsEventSub?.cancel();
     _wsStateSub?.cancel();
@@ -103,11 +126,28 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _ws.reconnectNow();
+      unawaited(_refreshChats());
+      if (_activeChat != null) {
+        unawaited(_selectChat(_activeChat!, topicId: _activeTopicId));
+      }
+    }
+  }
+
+  void _openNotification(String key) {
+    final chat = _findChatByKey(key);
+    if (chat != null) unawaited(_selectChat(chat));
+  }
+
   Future<void> _loadInitial() async {
-    await Future.wait([
-      _refreshChats(),
-      _loadReactions(),
-    ]);
+    await Future.wait([_refreshChats(), _loadReactions()]);
+    if (mounted) {
+      final key = ChatNotifications.instance.takeLaunchChatKey();
+      if (key != null) _openNotification(key);
+    }
   }
 
   Future<void> _loadReactions() async {
@@ -118,7 +158,10 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
   }
 
   Future<void> _refreshChats() async {
-    setState(() => _loadingChats = true);
+    setState(() {
+      _loadingChats = true;
+      _chatsError = null;
+    });
     try {
       final wantArchived = _filter == ChatFilter.archived;
       final items = await widget.api.fetchChats(archived: wantArchived);
@@ -130,22 +173,34 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
           _chats = items;
         }
         if (_activeChat != null) {
-          final updated = items.where((c) => c.key == _activeChat!.key).firstOrNull;
+          final updated = items
+              .where((c) => c.key == _activeChat!.key)
+              .firstOrNull;
           if (updated != null) _activeChat = updated;
         }
         _loadingChats = false;
       });
     } on UnauthorizedException {
-      await widget.auth.logoutSso();
-      widget.onSessionChanged(null);
-    } catch (_) {
-      if (mounted) setState(() => _loadingChats = false);
+      await widget.auth.clearLocal();
+      if (mounted) widget.onSessionChanged(null);
+    } on TelegramUnauthorizedException {
+      if (mounted) {
+        widget.onSessionChanged(widget.session.copyWith(tgAuthorized: false));
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loadingChats = false);
+        _chatsError = describeError(e, widget.l10n);
+      }
     }
   }
 
   Future<void> _selectChat(ChatDialog chat, {int topicId = 0}) async {
+    final version = ++_selectionVersion;
     setState(() {
+      _messagesError = null;
       _activeChat = chat;
+      _activeE2ee = const E2eeStatus();
       _activeTopicId = topicId;
       _messages = const [];
       _hasMore = false;
@@ -159,21 +214,34 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
     });
 
     await widget.e2ee.loadChatKey(chat.key);
+    unawaited(ChatNotifications.instance.cancelForChat(chat.key));
     final effectiveThreadId = topicId > 0 ? topicId : chat.threadId;
 
     try {
+      final encryption = await widget.api.fetchE2eeStatus(
+        chat.chatId,
+        threadId: effectiveThreadId,
+      );
+      if (!mounted || version != _selectionVersion) return;
+      setState(() => _activeE2ee = encryption);
       final msgRes = await widget.api.fetchMessages(
         chat.chatId,
         threadId: effectiveThreadId,
       );
-      if (!mounted || _activeChat?.key != chat.key) return;
+      if (!mounted ||
+          _activeChat?.key != chat.key ||
+          version != _selectionVersion) {
+        return;
+      }
       setState(() {
         _messages = msgRes.messages;
         _hasMore = msgRes.hasMore;
         _loadingMessages = false;
       });
       if (chat.unreadCount > 0 || chat.unreadMark) {
-        final maxId = msgRes.messages.isNotEmpty ? msgRes.messages.last.id : chat.topMessageId;
+        final maxId = msgRes.messages.isNotEmpty
+            ? msgRes.messages.last.id
+            : chat.topMessageId;
         unawaited(
           widget.api
               .markRead(
@@ -184,21 +252,35 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
               )
               .catchError((_) {}),
         );
-        _updateChatByKey(chat.key, (c) => c.copyWith(unreadCount: 0, unreadMark: false));
+        _updateChatByKey(
+          chat.key,
+          (c) => c.copyWith(unreadCount: 0, unreadMark: false),
+        );
       }
     } on UnauthorizedException {
-      await widget.auth.logoutSso();
-      widget.onSessionChanged(null);
+      await widget.auth.clearLocal();
+      if (mounted) widget.onSessionChanged(null);
       return;
-    } catch (_) {
+    } on TelegramUnauthorizedException {
+      if (mounted) {
+        widget.onSessionChanged(widget.session.copyWith(tgAuthorized: false));
+      }
+    } catch (e) {
       if (mounted && _activeChat?.key == chat.key) {
-        setState(() => _loadingMessages = false);
+        setState(() {
+          _loadingMessages = false;
+          _messagesError = describeError(e, widget.l10n);
+        });
       }
     }
 
     try {
       final info = await widget.api.fetchChatInfo(chat);
-      if (!mounted || _activeChat?.key != chat.key) return;
+      if (!mounted ||
+          _activeChat?.key != chat.key ||
+          version != _selectionVersion) {
+        return;
+      }
       setState(() {
         _activeInfo = info;
         _loadingInfo = false;
@@ -212,6 +294,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
 
   Future<void> _loadOlderMessages() async {
     final chat = _activeChat;
+    final version = _selectionVersion;
     if (chat == null || _messages.isEmpty || _loadingMessages) return;
     setState(() => _loadingMessages = true);
     try {
@@ -221,25 +304,41 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
         threadId: _activeTopicId > 0 ? _activeTopicId : chat.threadId,
         offsetId: oldestId,
       );
-      if (!mounted || _activeChat?.key != chat.key) return;
+      if (!mounted ||
+          _activeChat?.key != chat.key ||
+          version != _selectionVersion) {
+        return;
+      }
       final existingIds = _messages.map((m) => m.id).toSet();
-      final fresh = res.messages.where((m) => !existingIds.contains(m.id)).toList();
+      final fresh = res.messages
+          .where((m) => !existingIds.contains(m.id))
+          .toList();
       setState(() {
         _messages = [...fresh, ..._messages];
         _hasMore = res.hasMore;
         _loadingMessages = false;
       });
-    } catch (_) {
-      if (mounted) setState(() => _loadingMessages = false);
+    } catch (e) {
+      if (mounted && version == _selectionVersion) {
+        setState(() => _loadingMessages = false);
+        _showSnack(describeError(e, widget.l10n));
+      }
     }
   }
 
   void _handleWsEvent(ChatWsEvent event) {
     if (!mounted) return;
     switch (event) {
+      case WsChatChanged():
+        unawaited(_refreshChats());
+      case WsE2eeStatus(:final chatId):
+        if (_activeChat?.chatId == chatId) {
+          unawaited(_selectChat(_activeChat!, topicId: _activeTopicId));
+        }
       case WsNewMessage(:final chatId, :final threadId, :final message):
         final key = '$chatId:$threadId';
-        final matchesActive = _activeChat != null &&
+        final matchesActive =
+            _activeChat != null &&
             _activeChat!.chatId == chatId &&
             (_activeChat!.threadId == threadId ||
                 (_activeTopicId > 0 && _activeTopicId == threadId) ||
@@ -266,12 +365,19 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
           unawaited(
             ChatNotifications.instance.notifyIncoming(
               dedupeKey: '$key:${message.id}',
-              title: target?.title ?? (message.senderName.isNotEmpty ? message.senderName : 'noemt Chat'),
+              chatKey: key,
+              channelName: widget.l10n.t('app_title'),
+              channelDescription: widget.l10n.t('notifications_description'),
+              title:
+                  target?.title ??
+                  (message.senderName.isNotEmpty
+                      ? message.senderName
+                      : 'noemt Chat'),
               body: ChatE2eeService.isEncryptedText(message.displayText)
                   ? widget.l10n.t('e2ee_locked')
                   : (message.displayText.isNotEmpty
-                      ? message.displayText
-                      : widget.l10n.mediaLabel(message.mediaType)),
+                        ? message.displayText
+                        : widget.l10n.mediaLabel(message.mediaType)),
             ),
           );
         }
@@ -284,7 +390,9 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
                 : widget.l10n.mediaLabel(message.mediaType),
             date: message.date,
             topMessageId: message.id,
-            unreadCount: matchesActive || message.out ? c.unreadCount : c.unreadCount + 1,
+            unreadCount: matchesActive || message.out
+                ? c.unreadCount
+                : c.unreadCount + 1,
           ),
         );
 
@@ -307,7 +415,9 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
 
       case WsTyping(:final chatId, :final threadId, :final senderName):
         final key = '$chatId:$threadId';
-        final display = senderName.isNotEmpty ? senderName : (_findChatByKey(key)?.title ?? '');
+        final display = senderName.isNotEmpty
+            ? senderName
+            : (_findChatByKey(key)?.title ?? '');
         if (display.isEmpty) return;
         _typingTimers[key]?.cancel();
         setState(() => _typingByChat[key] = display);
@@ -320,13 +430,17 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
         if (_activeChat?.chatId == chatId) {
           setState(() {
             _messages = [
-              for (final m in _messages) m.id == msgId ? m.copyWith(reactions: reactions) : m,
+              for (final m in _messages)
+                m.id == msgId ? m.copyWith(reactions: reactions) : m,
             ];
           });
         }
 
       case WsReadOutbox(:final chatId, :final threadId, :final maxId):
-        _updateChatByKey('$chatId:$threadId', (c) => c.copyWith(readOutboxMaxId: maxId));
+        _updateChatByKey(
+          '$chatId:$threadId',
+          (c) => c.copyWith(readOutboxMaxId: maxId),
+        );
 
       case WsReadInbox(:final chatId, :final threadId, :final unreadCount):
         _updateChatByKey(
@@ -335,14 +449,19 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
         );
 
       case WsUnreadMark(:final chatId, :final threadId, :final unread):
-        _updateChatByKey('$chatId:$threadId', (c) => c.copyWith(unreadMark: unread));
+        _updateChatByKey(
+          '$chatId:$threadId',
+          (c) => c.copyWith(unreadMark: unread),
+        );
 
       case WsPinsReordered(:final order):
         final orderMap = {for (var i = 0; i < order.length; i++) order[i]: i};
         setState(() {
           _chats = [
             for (final c in _chats)
-              orderMap.containsKey(c.key) ? c.copyWith(pinOrder: orderMap[c.key]) : c,
+              orderMap.containsKey(c.key)
+                  ? c.copyWith(pinOrder: orderMap[c.key])
+                  : c,
           ]..sort(_compareChats);
         });
 
@@ -358,7 +477,10 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
             );
           });
         }
-        _updateChatByKey('$chatId:0', (c) => c.copyWith(hasActiveCall: call.active));
+        _updateChatByKey(
+          '$chatId:0',
+          (c) => c.copyWith(hasActiveCall: call.active),
+        );
     }
   }
 
@@ -374,9 +496,8 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
 
   void _updateChatByKey(String key, ChatDialog Function(ChatDialog) transform) {
     setState(() {
-      _chats = [
-        for (final c in _chats) c.key == key ? transform(c) : c,
-      ]..sort(_compareChats);
+      _chats = [for (final c in _chats) c.key == key ? transform(c) : c]
+        ..sort(_compareChats);
       _archivedChats = [
         for (final c in _archivedChats) c.key == key ? transform(c) : c,
       ]..sort(_compareChats);
@@ -409,30 +530,39 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
       };
       if (!matchesFilter) return false;
       if (q.isEmpty) return true;
-      return c.title.toLowerCase().contains(q) || c.lastMessage.toLowerCase().contains(q);
+      return c.title.toLowerCase().contains(q) ||
+          c.lastMessage.toLowerCase().contains(q);
     }).toList();
   }
 
   Future<void> _togglePin(ChatDialog chat) async {
     final next = !chat.pinned;
     try {
-      await widget.api.setPinned(chat.chatId, threadId: chat.threadId, pinned: next);
+      await widget.api.setPinned(
+        chat.chatId,
+        threadId: chat.threadId,
+        pinned: next,
+      );
       _updateChatByKey(
         chat.key,
         (c) => c.copyWith(pinned: next, clearPinOrder: !next),
       );
     } catch (e) {
-      _showSnack(e.toString());
+      _showSnack(describeError(e, widget.l10n));
     }
   }
 
   Future<void> _toggleArchive(ChatDialog chat) async {
     final next = !chat.archived;
     try {
-      await widget.api.setArchived(chat.chatId, threadId: chat.threadId, archived: next);
+      await widget.api.setArchived(
+        chat.chatId,
+        threadId: chat.threadId,
+        archived: next,
+      );
       await _refreshChats();
     } catch (e) {
-      _showSnack(e.toString());
+      _showSnack(describeError(e, widget.l10n));
     }
   }
 
@@ -449,24 +579,50 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
           autofocus: true,
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(l10n.t('cancel'))),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(ctrl.text), child: Text(l10n.t('save'))),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(l10n.t('cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+            child: Text(l10n.t('save')),
+          ),
         ],
       ),
     );
     ctrl.dispose();
     if (result == null) return;
     try {
-      await widget.api.renameChat(chat.chatId, threadId: chat.threadId, title: result.trim());
+      await widget.api.renameChat(
+        chat.chatId,
+        threadId: chat.threadId,
+        title: result.trim(),
+      );
       await _refreshChats();
     } catch (e) {
-      _showSnack(e.toString());
+      _showSnack(describeError(e, widget.l10n));
     }
   }
 
   Future<void> _configureE2ee(ChatDialog chat) async {
     final l10n = widget.l10n;
-    final ctrl = TextEditingController(text: widget.e2ee.activePassphrase(chat.key) ?? '');
+    E2eeStatus status;
+    final threadId = _activeTopicId > 0 ? _activeTopicId : chat.threadId;
+    try {
+      status = await widget.api.fetchE2eeStatus(
+        chat.chatId,
+        threadId: threadId,
+      );
+    } catch (e) {
+      _showSnack(describeError(e, l10n));
+      return;
+    }
+    if (!mounted) return;
+    if (!status.available) {
+      _showSnack(l10n.t('e2ee_unavailable'));
+      return;
+    }
+    final ctrl = TextEditingController();
     final pass = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -475,18 +631,36 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(l10n.t('e2ee_passphrase_info'), style: Theme.of(ctx).textTheme.bodySmall),
+            Text(
+              l10n.t(status.isDm ? 'e2ee_dm_info' : 'e2ee_room_info'),
+              style: Theme.of(ctx).textTheme.bodySmall,
+            ),
             const SizedBox(height: 12),
             TextField(
               controller: ctrl,
               obscureText: true,
-              decoration: InputDecoration(labelText: l10n.t('e2ee_passphrase_hint')),
+              decoration: InputDecoration(
+                labelText: l10n.t('e2ee_passphrase_hint'),
+              ),
               autofocus: true,
             ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(l10n.t('cancel'))),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(l10n.t('cancel')),
+          ),
+          if (status.enabled)
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('__disable__'),
+              child: Text(l10n.t('e2ee_turn_off')),
+            ),
+          if (status.isDm && !status.enabled)
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('__native__'),
+              child: Text(l10n.t('e2ee_turn_on')),
+            ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
             child: Text(l10n.t('e2ee_unlock')),
@@ -496,13 +670,39 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
     );
     ctrl.dispose();
     if (pass == null || pass.isEmpty) return;
-    await widget.e2ee.unlockChat(chat.key, pass);
-    if (mounted) setState(() {});
+    try {
+      if (pass == '__disable__') {
+        await widget.api.disableE2ee(chat.chatId, threadId: threadId);
+        await widget.e2ee.clearChatKey(chat.key);
+      } else if (pass == '__native__') {
+        await widget.api.enableE2ee(chat.chatId, threadId: threadId);
+      } else {
+        await widget.api.setE2eePassphrase(
+          chat.chatId,
+          pass,
+          enable: true,
+          currentlyEnabled: status.enabled,
+          isDm: status.isDm,
+          threadId: threadId,
+        );
+      }
+      if (mounted) await _selectChat(chat, topicId: _activeTopicId);
+    } catch (e) {
+      _showSnack(describeError(e, l10n));
+    }
   }
 
-  Future<void> _handleCallAction(ChatDialog chat, String action, {bool? muted}) async {
+  Future<void> _handleCallAction(
+    ChatDialog chat,
+    String action, {
+    bool? muted,
+  }) async {
     try {
-      final nextCall = await widget.api.callAction(chat.chatId, action, muted: muted);
+      final nextCall = await widget.api.callAction(
+        chat.chatId,
+        action,
+        muted: muted,
+      );
       if (!mounted) return;
       setState(() {
         _activeInfo = ChatInfoBundle(
@@ -514,9 +714,13 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
         );
       });
     } on ChatApiException catch (e) {
-      _showSnack(e.isNotSupported ? widget.l10n.t('call_not_supported') : e.message);
+      _showSnack(
+        e.isNotSupported
+            ? widget.l10n.t('call_not_supported')
+            : describeError(e, widget.l10n),
+      );
     } catch (e) {
-      _showSnack(e.toString());
+      _showSnack(describeError(e, widget.l10n));
     }
   }
 
@@ -532,8 +736,10 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
         onThemeModeChanged: widget.onThemeModeChanged,
         onLanguageChanged: widget.onLanguageChanged,
         onLogoutTelegram: () async {
-          await widget.auth.logoutTelegram();
-          widget.onSessionChanged(widget.session.copyWith(tgAuthorized: false, clearTgUser: true));
+          await widget.auth.clearLocal();
+          widget.onSessionChanged(
+            widget.session.copyWith(tgAuthorized: false, clearTgUser: true),
+          );
         },
         onLogoutSso: () async {
           await widget.auth.logoutSso();
@@ -545,7 +751,8 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
 
   void _showSnack(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _openRoomInfoModal(ChatDialog chat) {
@@ -555,7 +762,10 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
       useSafeArea: true,
       builder: (ctx) => FractionallySizedBox(
         heightFactor: 0.9,
-        child: _buildRoomInfoPanel(chat, onClose: () => Navigator.of(ctx).pop()),
+        child: _buildRoomInfoPanel(
+          chat,
+          onClose: () => Navigator.of(ctx).pop(),
+        ),
       ),
     );
   }
@@ -567,6 +777,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
       info: _activeInfo,
       loadingInfo: _loadingInfo,
       e2ee: widget.e2ee,
+      encryption: _activeE2ee,
       authHeaders: widget.auth.authHeaders(),
       l10n: widget.l10n,
       activeTopicId: _activeTopicId,
@@ -588,7 +799,8 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
         await widget.e2ee.clearChatKey(chat.key);
         if (mounted) setState(() {});
       },
-      onCallAction: (action, {muted}) => _handleCallAction(chat, action, muted: muted),
+      onCallAction: (action, {muted}) =>
+          _handleCallAction(chat, action, muted: muted),
       onSelectTopic: (topicId) => _selectChat(chat, topicId: topicId),
     );
   }
@@ -597,24 +809,33 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final isTablet = width >= 600;
-    final isWideTablet = width >= 1024;
+    final isWideTablet = width >= 1200;
 
     if (!isTablet) {
       // Phone: single-pane navigation
       if (_activeChat != null) {
-        return Scaffold(
-          body: SafeArea(
-            child: _buildConversationPane(
-              _activeChat!,
-              showBackButton: true,
-              isWideTablet: false,
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, result) {
+            if (!didPop) {
+              setState(() {
+                _activeChat = null;
+                _infoOpen = false;
+              });
+            }
+          },
+          child: Scaffold(
+            body: SafeArea(
+              child: _buildConversationPane(
+                _activeChat!,
+                showBackButton: true,
+                isWideTablet: false,
+              ),
             ),
           ),
         );
       }
-      return Scaffold(
-        body: SafeArea(child: _buildSidebar(isTablet: false)),
-      );
+      return Scaffold(body: SafeArea(child: _buildSidebar(isTablet: false)));
     }
 
     // Tablet / Desktop: persistent chat list sidebar + active conversation + optional collapsible right drawer
@@ -665,7 +886,9 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
             const SizedBox(height: 14),
             Text(
               l10n.t('select_conversation'),
-              style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
             ),
             const SizedBox(height: 6),
             Text(
@@ -688,11 +911,15 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
     return ConversationPane(
       chat: chat,
       api: widget.api,
+      key: ValueKey('${chat.key}:$_activeTopicId'),
       e2ee: widget.e2ee,
       l10n: widget.l10n,
       messages: _messages,
       hasMore: _hasMore,
       loadingMessages: _loadingMessages,
+      encryption: _activeE2ee,
+      messageError: _messagesError,
+      onRetry: () => _selectChat(chat, topicId: _activeTopicId),
       info: _activeInfo,
       availableReactions: _availableReactions,
       typingSender: typing,
@@ -712,6 +939,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
       },
       onLoadOlder: _loadOlderMessages,
       onMessageSent: (msg) {
+        if (_activeChat?.key != chat.key) return;
         if (!_messages.any((m) => m.id == msg.id)) {
           setState(() => _messages = [..._messages, msg]);
         }
@@ -733,18 +961,23 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
       },
       onMessagesDeleted: (ids) {
         final set = ids.toSet();
-        setState(() => _messages = _messages.where((m) => !set.contains(m.id)).toList());
+        setState(
+          () =>
+              _messages = _messages.where((m) => !set.contains(m.id)).toList(),
+        );
       },
       onReactionsUpdated: (msgId, reactions) {
         setState(() {
           _messages = [
-            for (final m in _messages) m.id == msgId ? m.copyWith(reactions: reactions) : m,
+            for (final m in _messages)
+              m.id == msgId ? m.copyWith(reactions: reactions) : m,
           ];
         });
       },
       onConfigureE2ee: () => _configureE2ee(chat),
       onSelectTopic: (topicId) => _selectChat(chat, topicId: topicId),
-      onCallAction: (action, {muted}) => _handleCallAction(chat, action, muted: muted),
+      onCallAction: (action, {muted}) =>
+          _handleCallAction(chat, action, muted: muted),
     );
   }
 
@@ -769,12 +1002,18 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
           padding: const EdgeInsets.fromLTRB(14, 10, 8, 6),
           child: Row(
             children: [
-              Icon(Icons.forum_rounded, color: theme.colorScheme.primary, size: 22),
+              Icon(
+                Icons.forum_rounded,
+                color: theme.colorScheme.primary,
+                size: 22,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   l10n.t('app_title'),
-                  style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
               IconButton(
@@ -839,7 +1078,8 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
                 selected: _filter == filter,
                 onSelected: (_) {
                   final switchedArchive =
-                      (_filter == ChatFilter.archived) != (filter == ChatFilter.archived);
+                      (_filter == ChatFilter.archived) !=
+                      (filter == ChatFilter.archived);
                   setState(() => _filter = filter);
                   if (switchedArchive) _refreshChats();
                 },
@@ -849,20 +1089,34 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
         ),
         const SizedBox(height: 6),
         const Divider(height: 1),
+        if (_chatsError != null)
+          ListTile(
+            title: Text(_chatsError!),
+            trailing: TextButton(
+              onPressed: _refreshChats,
+              child: Text(l10n.t('retry')),
+            ),
+          ),
         // Chat list
         Expanded(
           child: _loadingChats && items.isEmpty
               ? const Center(child: CircularProgressIndicator())
               : items.isEmpty
-                  ? Center(child: Text(l10n.t('no_chats'), style: theme.textTheme.bodySmall))
-                  : RefreshIndicator(
-                      onRefresh: _refreshChats,
-                      child: ListView.separated(
-                        itemCount: items.length,
-                        separatorBuilder: (_, _) => const Divider(height: 1, indent: 70),
-                        itemBuilder: (_, i) => _buildChatTile(items[i], isTablet),
-                      ),
-                    ),
+              ? Center(
+                  child: Text(
+                    l10n.t('no_chats'),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                )
+              : RefreshIndicator(
+                  onRefresh: _refreshChats,
+                  child: ListView.separated(
+                    itemCount: items.length,
+                    separatorBuilder: (_, _) =>
+                        const Divider(height: 1, indent: 70),
+                    itemBuilder: (_, i) => _buildChatTile(items[i], isTablet),
+                  ),
+                ),
         ),
       ],
     );
@@ -898,21 +1152,24 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
           if (widget.e2ee.isUnlocked(chat.key))
             const Padding(
               padding: EdgeInsets.only(right: 4),
-              child: Icon(Icons.lock_open, size: 13, color: NoemtChatTheme.e2eeUnlocked),
+              child: Icon(
+                Icons.lock_open,
+                size: 13,
+                color: NoemtChatTheme.e2eeUnlocked,
+              ),
             ),
           Expanded(
             child: Text(
               chat.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontWeight: hasUnread ? FontWeight.w700 : FontWeight.w600),
+              style: TextStyle(
+                fontWeight: hasUnread ? FontWeight.w700 : FontWeight.w600,
+              ),
             ),
           ),
           if (chat.date > 0)
-            Text(
-              _shortDate(chat.date),
-              style: theme.textTheme.labelSmall,
-            ),
+            Text(_shortDate(chat.date), style: theme.textTheme.labelSmall),
         ],
       ),
       subtitle: Row(
@@ -921,18 +1178,27 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
             child: Text(
               typing != null
                   ? '$typing ${l10n.t('is_typing')}'
-                  : (isLockedPreview ? '🔒 ${l10n.t('e2ee_locked')}' : chat.lastMessage),
+                  : (isLockedPreview
+                        ? '🔒 ${l10n.t('e2ee_locked')}'
+                        : chat.lastMessage),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: typing != null
-                  ? TextStyle(color: theme.colorScheme.primary, fontWeight: FontWeight.w500)
+                  ? TextStyle(
+                      color: theme.colorScheme.primary,
+                      fontWeight: FontWeight.w500,
+                    )
                   : null,
             ),
           ),
           if (chat.hasActiveCall)
             const Padding(
               padding: EdgeInsets.only(left: 4),
-              child: Icon(Icons.spatial_audio_off, size: 14, color: NoemtChatTheme.e2eeUnlocked),
+              child: Icon(
+                Icons.spatial_audio_off,
+                size: 14,
+                color: NoemtChatTheme.e2eeUnlocked,
+              ),
             ),
           if (chat.unreadCount > 0)
             Padding(
@@ -967,7 +1233,9 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              leading: Icon(chat.pinned ? Icons.push_pin : Icons.push_pin_outlined),
+              leading: Icon(
+                chat.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+              ),
               title: Text(chat.pinned ? l10n.t('unpin') : l10n.t('pin')),
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -975,8 +1243,12 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
               },
             ),
             ListTile(
-              leading: Icon(chat.archived ? Icons.unarchive : Icons.archive_outlined),
-              title: Text(chat.archived ? l10n.t('unarchive') : l10n.t('archive')),
+              leading: Icon(
+                chat.archived ? Icons.unarchive : Icons.archive_outlined,
+              ),
+              title: Text(
+                chat.archived ? l10n.t('unarchive') : l10n.t('archive'),
+              ),
               onTap: () {
                 Navigator.of(ctx).pop();
                 _toggleArchive(chat);
@@ -996,8 +1268,17 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
               onTap: () {
                 Navigator.of(ctx).pop();
                 widget.api
-                    .markRead(chat.chatId, threadId: chat.threadId, waJid: chat.waJid)
-                    .then((_) => _updateChatByKey(chat.key, (c) => c.copyWith(unreadCount: 0, unreadMark: false)))
+                    .markRead(
+                      chat.chatId,
+                      threadId: chat.threadId,
+                      waJid: chat.waJid,
+                    )
+                    .then(
+                      (_) => _updateChatByKey(
+                        chat.key,
+                        (c) => c.copyWith(unreadCount: 0, unreadMark: false),
+                      ),
+                    )
                     .catchError((_) {});
               },
             ),

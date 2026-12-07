@@ -25,24 +25,26 @@ class ChatAvatar extends StatelessWidget {
   final bool showBadge;
 
   String get _initials {
-    final parts = title.trim().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
+    final parts = title
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((s) => s.isNotEmpty)
+        .toList();
     if (parts.isEmpty) return '?';
     if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
-    return '${parts[0].substring(0, 1)}${parts[1].substring(0, 1)}'.toUpperCase();
+    return '${parts[0].substring(0, 1)}${parts[1].substring(0, 1)}'
+        .toUpperCase();
   }
 
   Widget _fallback(Color bg) => CircleAvatar(
-        radius: radius,
-        backgroundColor: bg.withValues(alpha: 0.2),
-        foregroundColor: bg,
-        child: Text(
-          _initials,
-          style: TextStyle(
-            fontWeight: FontWeight.w700,
-            fontSize: radius * 0.68,
-          ),
-        ),
-      );
+    radius: radius,
+    backgroundColor: bg.withValues(alpha: 0.2),
+    foregroundColor: bg,
+    child: Text(
+      _initials,
+      style: TextStyle(fontWeight: FontWeight.w700, fontSize: radius * 0.68),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {

@@ -26,12 +26,14 @@ class RoomInfoPanel extends StatelessWidget {
     required this.onLockE2ee,
     required this.onClearE2ee,
     required this.onCallAction,
+    this.encryption = const E2eeStatus(),
     this.activeTopicId = 0,
     this.onSelectTopic,
     this.onOpenPhoto,
     this.origin = kChatOrigin,
   });
 
+  final E2eeStatus encryption;
   final ChatDialog chat;
   final List<ChatMessage> messages;
   final ChatInfoBundle info;
@@ -56,8 +58,13 @@ class RoomInfoPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final unlocked = e2ee.isUnlocked(chat.key);
-    final photos = messages.where((m) => m.mediaType == 'photo').toList().reversed.take(12).toList();
+    final unlocked = encryption.enabled;
+    final photos = messages
+        .where((m) => m.mediaType == 'photo')
+        .toList()
+        .reversed
+        .take(12)
+        .toList();
     final call = info.call;
 
     return Material(
@@ -70,7 +77,9 @@ class RoomInfoPanel extends StatelessWidget {
               children: [
                 Text(
                   l10n.t('room_details'),
-                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 const Spacer(),
                 if (onClose != null)
@@ -102,13 +111,12 @@ class RoomInfoPanel extends StatelessWidget {
                     Text(
                       chat.title,
                       textAlign: TextAlign.center,
-                      style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      _subtitle(),
-                      style: theme.textTheme.bodySmall,
-                    ),
+                    Text(_subtitle(), style: theme.textTheme.bodySmall),
                     if (info.description.isNotEmpty) ...[
                       const SizedBox(height: 8),
                       Text(
@@ -126,13 +134,25 @@ class RoomInfoPanel extends StatelessWidget {
                   runSpacing: 8,
                   children: [
                     ActionChip(
-                      avatar: Icon(chat.pinned ? Icons.push_pin : Icons.push_pin_outlined, size: 16),
-                      label: Text(chat.pinned ? l10n.t('unpin') : l10n.t('pin')),
+                      avatar: Icon(
+                        chat.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                        size: 16,
+                      ),
+                      label: Text(
+                        chat.pinned ? l10n.t('unpin') : l10n.t('pin'),
+                      ),
                       onPressed: onTogglePin,
                     ),
                     ActionChip(
-                      avatar: Icon(chat.archived ? Icons.unarchive : Icons.archive_outlined, size: 16),
-                      label: Text(chat.archived ? l10n.t('unarchive') : l10n.t('archive')),
+                      avatar: Icon(
+                        chat.archived
+                            ? Icons.unarchive
+                            : Icons.archive_outlined,
+                        size: 16,
+                      ),
+                      label: Text(
+                        chat.archived ? l10n.t('unarchive') : l10n.t('archive'),
+                      ),
                       onPressed: onToggleArchive,
                     ),
                     ActionChip(
@@ -149,81 +169,105 @@ class RoomInfoPanel extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 // Call / Group Voice Chat Card
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              call.active ? Icons.spatial_audio_off : Icons.call_outlined,
-                              size: 18,
-                              color: call.active
-                                  ? NoemtChatTheme.e2eeUnlocked
-                                  : theme.colorScheme.primary,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                chat.kind == ChatKind.group
-                                    ? l10n.t('voice_chat')
-                                    : l10n.t('voice_call'),
-                                style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                if (chat.supportsGroupCall)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                call.active
+                                    ? Icons.spatial_audio_off
+                                    : Icons.call_outlined,
+                                size: 18,
+                                color: call.active
+                                    ? NoemtChatTheme.e2eeUnlocked
+                                    : theme.colorScheme.primary,
                               ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          call.active
-                              ? '${l10n.t('call_active')}${call.participantsCount > 0 ? ' · ${call.participantsCount} ${l10n.t('call_participants')}' : ''}'
-                              : l10n.t('call_idle'),
-                          style: theme.textTheme.bodySmall,
-                        ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            if (!call.active)
-                              FilledButton.tonalIcon(
-                                onPressed: () => onCallAction('start'),
-                                icon: const Icon(Icons.add_call, size: 16),
-                                label: Text(l10n.t('call_start')),
-                              )
-                            else ...[
-                              if (!call.joined)
-                                FilledButton.icon(
-                                  onPressed: () => onCallAction('join'),
-                                  icon: const Icon(Icons.call, size: 16),
-                                  label: Text(l10n.t('call_join')),
-                                )
-                              else ...[
-                                OutlinedButton.icon(
-                                  onPressed: () => onCallAction('mute', muted: !call.muted),
-                                  icon: Icon(call.muted ? Icons.mic_off : Icons.mic, size: 16),
-                                  label: Text(call.muted ? l10n.t('call_unmute') : l10n.t('call_mute')),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  chat.kind == ChatKind.group
+                                      ? l10n.t('voice_chat')
+                                      : l10n.t('voice_call'),
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
-                                OutlinedButton.icon(
-                                  onPressed: () => onCallAction('leave'),
-                                  icon: const Icon(Icons.call_end, size: 16),
-                                  label: Text(l10n.t('call_leave')),
-                                ),
-                              ],
-                              TextButton.icon(
-                                onPressed: () => onCallAction('end'),
-                                icon: Icon(Icons.stop_circle_outlined, size: 16, color: theme.colorScheme.error),
-                                label: Text(l10n.t('call_end'), style: TextStyle(color: theme.colorScheme.error)),
                               ),
                             ],
-                          ],
-                        ),
-                      ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            call.active
+                                ? '${l10n.t('call_active')}${call.participantsCount > 0 ? ' · ${call.participantsCount} ${l10n.t('call_participants')}' : ''}'
+                                : l10n.t('call_idle'),
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              if (!call.active)
+                                FilledButton.tonalIcon(
+                                  onPressed: () => onCallAction('start'),
+                                  icon: const Icon(Icons.add_call, size: 16),
+                                  label: Text(l10n.t('call_start')),
+                                )
+                              else ...[
+                                if (!call.joined)
+                                  FilledButton.icon(
+                                    onPressed: () => onCallAction('join'),
+                                    icon: const Icon(Icons.call, size: 16),
+                                    label: Text(l10n.t('call_join')),
+                                  )
+                                else ...[
+                                  OutlinedButton.icon(
+                                    onPressed: () => onCallAction(
+                                      'mute',
+                                      muted: !call.muted,
+                                    ),
+                                    icon: Icon(
+                                      call.muted ? Icons.mic_off : Icons.mic,
+                                      size: 16,
+                                    ),
+                                    label: Text(
+                                      call.muted
+                                          ? l10n.t('call_unmute')
+                                          : l10n.t('call_mute'),
+                                    ),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: () => onCallAction('leave'),
+                                    icon: const Icon(Icons.call_end, size: 16),
+                                    label: Text(l10n.t('call_leave')),
+                                  ),
+                                ],
+                                TextButton.icon(
+                                  onPressed: () => onCallAction('end'),
+                                  icon: Icon(
+                                    Icons.stop_circle_outlined,
+                                    size: 16,
+                                    color: theme.colorScheme.error,
+                                  ),
+                                  label: Text(
+                                    l10n.t('call_end'),
+                                    style: TextStyle(
+                                      color: theme.colorScheme.error,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
                 const SizedBox(height: 12),
                 // E2EE Card
                 Card(
@@ -235,22 +279,28 @@ class RoomInfoPanel extends StatelessWidget {
                         Row(
                           children: [
                             Icon(
-                              unlocked ? Icons.lock_open_rounded : Icons.lock_outline_rounded,
+                              unlocked
+                                  ? Icons.lock_open_rounded
+                                  : Icons.lock_outline_rounded,
                               size: 18,
-                              color: unlocked ? NoemtChatTheme.e2eeUnlocked : NoemtChatTheme.e2eeGold,
+                              color: unlocked
+                                  ? NoemtChatTheme.e2eeUnlocked
+                                  : NoemtChatTheme.e2eeGold,
                             ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
                                 l10n.t('e2ee_title'),
-                                style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ),
                           ],
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          unlocked ? l10n.t('e2ee_enabled') : l10n.t('e2ee_disabled'),
+                          l10n.t(encryption.enabled ? 'e2ee_on' : 'e2ee_off'),
                           style: theme.textTheme.bodySmall,
                         ),
                         const SizedBox(height: 10),
@@ -260,20 +310,16 @@ class RoomInfoPanel extends StatelessWidget {
                           children: [
                             FilledButton.tonalIcon(
                               onPressed: onConfigureE2ee,
-                              icon: Icon(unlocked ? Icons.key : Icons.lock_open, size: 16),
-                              label: Text(unlocked ? l10n.t('e2ee_set_key') : l10n.t('e2ee_unlock')),
+                              icon: Icon(
+                                unlocked ? Icons.key : Icons.lock_open,
+                                size: 16,
+                              ),
+                              label: Text(
+                                unlocked
+                                    ? l10n.t('e2ee_set_key')
+                                    : l10n.t('e2ee_unlock'),
+                              ),
                             ),
-                            if (unlocked) ...[
-                              OutlinedButton.icon(
-                                onPressed: onLockE2ee,
-                                icon: const Icon(Icons.lock, size: 16),
-                                label: Text(l10n.t('e2ee_lock')),
-                              ),
-                              TextButton(
-                                onPressed: onClearE2ee,
-                                child: Text(l10n.t('e2ee_clear_key')),
-                              ),
-                            ],
                           ],
                         ),
                       ],
@@ -283,7 +329,10 @@ class RoomInfoPanel extends StatelessWidget {
                 // Forum topics
                 if (info.topics.isNotEmpty && onSelectTopic != null) ...[
                   const SizedBox(height: 14),
-                  Text(l10n.t('forum_topics'), style: theme.textTheme.labelLarge),
+                  Text(
+                    l10n.t('forum_topics'),
+                    style: theme.textTheme.labelLarge,
+                  ),
                   const SizedBox(height: 8),
                   Card(
                     child: Column(
@@ -299,11 +348,19 @@ class RoomInfoPanel extends StatelessWidget {
                           ListTile(
                             dense: true,
                             leading: Text(
-                              topic.iconEmoji.isNotEmpty ? topic.iconEmoji : '#',
+                              topic.iconEmoji.isNotEmpty
+                                  ? topic.iconEmoji
+                                  : '#',
                               style: const TextStyle(fontSize: 16),
                             ),
-                            title: Text(topic.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                            trailing: topic.unreadCount > 0 ? Badge(label: Text('${topic.unreadCount}')) : null,
+                            title: Text(
+                              topic.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: topic.unreadCount > 0
+                                ? Badge(label: Text('${topic.unreadCount}'))
+                                : null,
                             selected: activeTopicId == topic.id,
                             onTap: () => onSelectTopic!(topic.id),
                           ),
@@ -312,11 +369,15 @@ class RoomInfoPanel extends StatelessWidget {
                   ),
                 ],
                 // Members
-                if (chat.kind == ChatKind.group || chat.kind == ChatKind.channel) ...[
+                if (chat.kind == ChatKind.group ||
+                    chat.kind == ChatKind.channel) ...[
                   const SizedBox(height: 14),
                   Row(
                     children: [
-                      Text(l10n.t('members'), style: theme.textTheme.labelLarge),
+                      Text(
+                        l10n.t('members'),
+                        style: theme.textTheme.labelLarge,
+                      ),
                       const SizedBox(width: 6),
                       if (loadingInfo)
                         const SizedBox(
@@ -341,15 +402,23 @@ class RoomInfoPanel extends StatelessWidget {
                                 seed: m.id,
                                 radius: 16,
                               ),
-                              title: Text(m.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                              subtitle: m.username.isNotEmpty ? Text('@${m.username}') : null,
+                              title: Text(
+                                m.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              subtitle: m.username.isNotEmpty
+                                  ? Text('@${m.username}')
+                                  : null,
                               trailing: m.role != 'member' || m.bot
                                   ? Chip(
                                       visualDensity: VisualDensity.compact,
                                       label: Text(
                                         m.bot
                                             ? l10n.t('bot')
-                                            : (m.role == 'owner' ? l10n.t('owner') : l10n.t('admin')),
+                                            : (m.role == 'owner'
+                                                  ? l10n.t('owner')
+                                                  : l10n.t('admin')),
                                         style: const TextStyle(fontSize: 11),
                                       ),
                                     )
@@ -362,26 +431,36 @@ class RoomInfoPanel extends StatelessWidget {
                 // Shared photos
                 if (photos.isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  Text(l10n.t('shared_photos'), style: theme.textTheme.labelLarge),
+                  Text(
+                    l10n.t('shared_photos'),
+                    style: theme.textTheme.labelLarge,
+                  ),
                   const SizedBox(height: 8),
                   GridView.builder(
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
                     itemCount: photos.length,
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 3,
-                      mainAxisSpacing: 6,
-                      crossAxisSpacing: 6,
-                    ),
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          mainAxisSpacing: 6,
+                          crossAxisSpacing: 6,
+                        ),
                     itemBuilder: (_, i) {
                       final m = photos[i];
                       return InkWell(
-                        onTap: onOpenPhoto == null ? null : () => onOpenPhoto!(m),
+                        onTap: onOpenPhoto == null
+                            ? null
+                            : () => onOpenPhoto!(m),
                         borderRadius: BorderRadius.circular(8),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(8),
                           child: CachedNetworkImage(
-                            imageUrl: m.mediaUrl(chat.chatId, thumb: true, origin: origin),
+                            imageUrl: m.mediaUrl(
+                              chat.chatId,
+                              thumb: true,
+                              origin: origin,
+                            ),
                             httpHeaders: authHeaders,
                             fit: BoxFit.cover,
                             errorWidget: (_, _, _) => Container(
@@ -398,7 +477,10 @@ class RoomInfoPanel extends StatelessWidget {
                 Card(
                   child: ListTile(
                     dense: true,
-                    title: Text(l10n.t('conversation_id'), style: theme.textTheme.labelMedium),
+                    title: Text(
+                      l10n.t('conversation_id'),
+                      style: theme.textTheme.labelMedium,
+                    ),
                     subtitle: SelectableText(
                       '${chat.chatId}${chat.threadId > 0 ? ' (topic ${chat.threadId})' : ''}',
                     ),
@@ -417,12 +499,14 @@ class RoomInfoPanel extends StatelessWidget {
     return switch (chat.kind) {
       ChatKind.wa => l10n.t('wa_bridge'),
       ChatKind.dm => l10n.t('direct_message'),
-      ChatKind.channel => count > 0
-          ? '${l10n.t('channel')} · $count ${l10n.t('subscribers_count')}'
-          : l10n.t('channel'),
-      ChatKind.group => count > 0
-          ? '${chat.isForum ? l10n.t('forum') : l10n.t('group')} · $count ${l10n.t('members_count')}'
-          : (chat.isForum ? l10n.t('forum') : l10n.t('group')),
+      ChatKind.channel =>
+        count > 0
+            ? '${l10n.t('channel')} · $count ${l10n.t('subscribers_count')}'
+            : l10n.t('channel'),
+      ChatKind.group =>
+        count > 0
+            ? '${chat.isForum ? l10n.t('forum') : l10n.t('group')} · $count ${l10n.t('members_count')}'
+            : (chat.isForum ? l10n.t('forum') : l10n.t('group')),
     };
   }
 }

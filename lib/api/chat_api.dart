@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -5,23 +6,41 @@ import 'package:http/http.dart' as http;
 import '../auth/chat_auth.dart';
 import '../models/chat_models.dart';
 
+/// The noemt SSO session is missing, expired or not allowed to use chat (HTTP 401 with a
+/// `loginUrl`, or 403 "Forbidden" from `chat/src/access.js`). The app must sign in again.
 class UnauthorizedException implements Exception {
-  const UnauthorizedException([this.message = 'Unauthorized']);
-  final String message;
+  const UnauthorizedException({this.accessDenied = false});
+  final bool accessDenied;
 
   @override
-  String toString() => message;
+  String toString() => accessDenied ? 'Forbidden' : 'Unauthorized';
+}
+
+/// SSO is fine, but the chat server's Telegram session is not signed in (HTTP 401 without
+/// `loginUrl`, usually `needsTgAuth`). The app shows the Telegram sign-in step.
+class TelegramUnauthorizedException implements Exception {
+  const TelegramUnauthorizedException();
+
+  @override
+  String toString() => 'Telegram session not authorized';
 }
 
 class ChatApiException implements Exception {
-  const ChatApiException(this.statusCode, this.message);
+  const ChatApiException(this.statusCode, this.message, {this.code = ''});
   final int statusCode;
+
+  /// Server text (English); empty when the server sent none.
   final String message;
+
+  /// Machine-readable code from the server (`e2ee_no_files`, `no_key`, `webrtc_required`, …)
+  /// or a client code (`too_large`).
+  final String code;
 
   bool get isNotSupported => statusCode == 404 || statusCode == 501;
 
   @override
-  String toString() => message;
+  String toString() =>
+      message.isNotEmpty ? message : 'Request failed ($statusCode)';
 }
 
 class ChatApi {
@@ -35,47 +54,83 @@ class ChatApi {
   final http.Client _http;
   final String origin;
 
-  Future<Map<String, dynamic>> _getJson(String path) async {
-    final r = await _http.get(
-      Uri.parse('$origin$path'),
-      headers: auth.authHeaders({'Accept': 'application/json'}),
-    );
-    return _decodeJsonResponse(r);
-  }
+  static const _timeout = Duration(seconds: 45);
 
-  Future<Map<String, dynamic>> _postJson(String path, Map<String, dynamic> body) async {
-    final r = await _http.post(
-      Uri.parse('$origin$path'),
-      headers: auth.authHeaders({
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      }),
-      body: jsonEncode(body),
-    );
-    return _decodeJsonResponse(r);
-  }
+  String _chat(String chatId) => '/api/chats/${Uri.encodeComponent(chatId)}';
 
-  Map<String, dynamic> _decodeJsonResponse(http.Response r) {
-    if (r.statusCode == 401) {
-      throw const UnauthorizedException();
+  Future<http.Response> _guard(Future<http.Response> Function() call) async {
+    try {
+      return await call().timeout(_timeout);
+    } on Exception catch (e) {
+      throw ChatNetworkException(e);
     }
+  }
+
+  Future<Map<String, dynamic>> _getJson(String path) async {
+    final r = await _guard(
+      () => _http.get(
+        Uri.parse('$origin$path'),
+        headers: auth.authHeaders({'Accept': 'application/json'}),
+      ),
+    );
+    return decodeResponse(r);
+  }
+
+  Future<Map<String, dynamic>> _postJson(
+    String path,
+    Map<String, dynamic> body,
+  ) async {
+    final r = await _guard(
+      () => _http.post(
+        Uri.parse('$origin$path'),
+        headers: auth.authHeaders({
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        }),
+        body: jsonEncode(body),
+      ),
+    );
+    return decodeResponse(r);
+  }
+
+  /// Maps a chat server response to data or a typed exception.
+  static Map<String, dynamic> decodeResponse(http.Response r) {
     Map<String, dynamic> data = {};
     if (r.bodyBytes.isNotEmpty) {
       try {
         final decoded = jsonDecode(utf8.decode(r.bodyBytes));
-        if (decoded is Map<String, dynamic>) {
-          data = decoded;
-        }
+        if (decoded is Map<String, dynamic>) data = decoded;
       } catch (_) {}
+    }
+    final error = (data['error'] ?? '').toString();
+    if (r.statusCode == 401) {
+      final ssoMissing =
+          data.containsKey('loginUrl') || error == 'Authentication required';
+      if (ssoMissing) throw const UnauthorizedException();
+      if (data['needsPassword'] != true) {
+        throw const TelegramUnauthorizedException();
+      }
+    }
+    if (r.statusCode == 403 && error == 'Forbidden') {
+      throw const UnauthorizedException(accessDenied: true);
+    }
+    if (r.statusCode == 413) {
+      throw ChatApiException(413, error, code: 'too_large');
     }
     if (r.statusCode >= 400) {
       throw ChatApiException(
         r.statusCode,
-        (data['error'] ?? 'Request failed (${r.statusCode})').toString(),
+        error,
+        code: (data['code'] ?? '').toString(),
       );
     }
     return data;
   }
+
+  ChatMessage? _messageOf(Map<String, dynamic> data) =>
+      data['message'] is Map<String, dynamic>
+      ? ChatMessage.fromJson(data['message'] as Map<String, dynamic>)
+      : null;
 
   Future<String?> fetchLanguage() async {
     try {
@@ -88,7 +143,9 @@ class ChatApi {
   }
 
   Future<List<ChatDialog>> fetchChats({bool archived = false}) async {
-    final data = await _getJson(archived ? '/api/chats?archived=1' : '/api/chats');
+    final data = await _getJson(
+      archived ? '/api/chats?archived=1' : '/api/chats',
+    );
     final raw = data['chats'] as List? ?? const [];
     return raw
         .whereType<Map<String, dynamic>>()
@@ -108,7 +165,7 @@ class ChatApi {
       if (offsetId > 0) 'offsetId': '$offsetId',
     };
     final qs = Uri(queryParameters: params).query;
-    final data = await _getJson('/api/chats/${Uri.encodeComponent(chatId)}/messages?$qs');
+    final data = await _getJson('${_chat(chatId)}/messages?$qs');
     final msgs = (data['messages'] as List? ?? const [])
         .whereType<Map<String, dynamic>>()
         .map(ChatMessage.fromJson)
@@ -128,13 +185,16 @@ class ChatApi {
       if (threadId > 0) 'threadId': '$threadId',
     };
     final qs = Uri(queryParameters: params).query;
-    final data = await _getJson('/api/chats/${Uri.encodeComponent(chatId)}/search?$qs');
+    final data = await _getJson('${_chat(chatId)}/search?$qs');
     return (data['messages'] as List? ?? const [])
         .whereType<Map<String, dynamic>>()
         .map(ChatMessage.fromJson)
         .toList();
   }
 
+  /// [e2ee] tells the server whether the user expects this message to be encrypted. The server
+  /// refuses (409 `e2ee_state_mismatch`) when its state differs, so text the user believes is
+  /// encrypted is never sent in plain text.
   Future<ChatMessage?> sendMessage(
     String chatId, {
     String text = '',
@@ -142,17 +202,17 @@ class ChatApi {
     int replyTo = 0,
     String? fileBase64,
     String? fileName,
+    bool? e2ee,
   }) async {
-    final data = await _postJson('/api/chats/${Uri.encodeComponent(chatId)}/send', {
+    final data = await _postJson('${_chat(chatId)}/send', {
       'text': text,
       if (threadId > 0) 'threadId': threadId,
       if (replyTo > 0) 'replyTo': replyTo,
       if (fileBase64 != null && fileBase64.isNotEmpty) 'fileBase64': fileBase64,
       if (fileName != null && fileName.isNotEmpty) 'fileName': fileName,
+      'e2ee': ?e2ee,
     });
-    return data['message'] is Map<String, dynamic>
-        ? ChatMessage.fromJson(data['message'] as Map<String, dynamic>)
-        : null;
+    return _messageOf(data);
   }
 
   Future<ChatMessage?> sendVoiceMessage(
@@ -162,45 +222,52 @@ class ChatApi {
     int threadId = 0,
     int replyTo = 0,
   }) async {
-    final data = await _postJson('/api/chats/${Uri.encodeComponent(chatId)}/voice', {
+    final data = await _postJson('${_chat(chatId)}/voice', {
       'fileBase64': fileBase64,
-      'duration': duration,
+      'duration': duration < 1 ? 1 : duration,
       if (threadId > 0) 'threadId': threadId,
       if (replyTo > 0) 'replyTo': replyTo,
     });
-    return data['message'] is Map<String, dynamic>
-        ? ChatMessage.fromJson(data['message'] as Map<String, dynamic>)
-        : null;
+    return _messageOf(data);
   }
 
-  Future<ChatMessage?> editMessage(String chatId, int msgId, String text) async {
-    final data = await _postJson('/api/chats/${Uri.encodeComponent(chatId)}/edit', {
+  /// An encrypted message stays encrypted when edited: pass [e2ee] = true for those.
+  Future<ChatMessage?> editMessage(
+    String chatId,
+    int msgId,
+    String text, {
+    int threadId = 0,
+    bool e2ee = false,
+  }) async {
+    final data = await _postJson('${_chat(chatId)}/edit', {
       'msgId': msgId,
       'text': text,
+      if (threadId > 0) 'threadId': threadId,
+      if (e2ee) 'e2ee': true,
     });
-    return data['message'] is Map<String, dynamic>
-        ? ChatMessage.fromJson(data['message'] as Map<String, dynamic>)
-        : null;
+    return _messageOf(data);
   }
 
   Future<void> deleteMessages(String chatId, List<int> msgIds) async {
-    await _postJson('/api/chats/${Uri.encodeComponent(chatId)}/delete', {
-      'msgIds': msgIds,
-    });
+    await _postJson('${_chat(chatId)}/delete', {'msgIds': msgIds});
   }
 
+  /// Sets the full list of the user's reactions on a message ([chosenReactions]); [emoji] is
+  /// still sent so the WhatsApp bridge can mirror it.
   Future<List<MessageReaction>> react(
     String chatId, {
     required int msgId,
-    required String emoji,
+    String emoji = '',
+    String customEmojiId = '',
     bool remove = false,
     int threadId = 0,
     String? waJid,
     List<MessageReaction>? chosenReactions,
   }) async {
-    final data = await _postJson('/api/chats/${Uri.encodeComponent(chatId)}/react', {
+    final data = await _postJson('${_chat(chatId)}/react', {
       'msgId': msgId,
       'emoji': emoji,
+      if (customEmojiId.isNotEmpty) 'customEmojiId': customEmojiId,
       'remove': remove,
       if (threadId > 0) 'threadId': threadId,
       if (waJid != null && waJid.isNotEmpty) 'waJid': waJid,
@@ -219,42 +286,63 @@ class ChatApi {
     int maxId = 0,
     String? waJid,
   }) async {
-    await _postJson('/api/chats/${Uri.encodeComponent(chatId)}/read', {
+    await _postJson('${_chat(chatId)}/read', {
       if (threadId > 0) 'threadId': threadId,
       if (maxId > 0) 'maxId': maxId,
       if (waJid != null && waJid.isNotEmpty) 'waJid': waJid,
     });
   }
 
-  Future<void> setPinned(String chatId, {int threadId = 0, required bool pinned}) async {
-    await _postJson('/api/chats/${Uri.encodeComponent(chatId)}/pin', {
+  /// Returns the new pin position (null when unpinned).
+  Future<int?> setPinned(
+    String chatId, {
+    int threadId = 0,
+    required bool pinned,
+  }) async {
+    final data = await _postJson('${_chat(chatId)}/pin', {
       'threadId': threadId,
       'pinned': pinned,
     });
+    return (data['pinOrder'] as num?)?.toInt();
   }
 
   Future<void> reorderPins(List<String> keys) async {
     await _postJson('/api/chats/pins/reorder', {'order': keys});
   }
 
-  Future<void> setArchived(String chatId, {int threadId = 0, required bool archived}) async {
-    await _postJson('/api/chats/${Uri.encodeComponent(chatId)}/archive', {
+  Future<void> setArchived(
+    String chatId, {
+    int threadId = 0,
+    required bool archived,
+  }) async {
+    await _postJson('${_chat(chatId)}/archive', {
       'threadId': threadId,
       'archived': archived,
     });
   }
 
-  Future<void> renameChat(String chatId, {int threadId = 0, required String title}) async {
-    await _postJson('/api/chats/${Uri.encodeComponent(chatId)}/rename', {
+  /// An empty [title] restores the original name.
+  Future<void> renameChat(
+    String chatId, {
+    int threadId = 0,
+    required String title,
+  }) async {
+    await _postJson('${_chat(chatId)}/rename', {
       'threadId': threadId,
       'title': title,
     });
   }
 
-  Future<void> sendTyping(String chatId, {int threadId = 0}) async {
+  /// [action]: `typing`, `record_audio` or `cancel`.
+  Future<void> sendTyping(
+    String chatId, {
+    int threadId = 0,
+    String action = 'typing',
+  }) async {
     try {
-      await _postJson('/api/chats/${Uri.encodeComponent(chatId)}/typing', {
+      await _postJson('${_chat(chatId)}/typing', {
         if (threadId > 0) 'threadId': threadId,
+        if (action != 'typing') 'action': action,
       });
     } catch (_) {}
   }
@@ -262,37 +350,30 @@ class ChatApi {
   Future<List<String>> fetchAvailableReactions() async {
     try {
       final data = await _getJson('/api/reactions/available');
-      final top = (data['top'] as List? ?? const []).map((e) => e.toString()).toList();
+      final top = (data['top'] as List? ?? const [])
+          .map((e) => e.toString())
+          .toList();
       if (top.isNotEmpty) return top;
-      final avail = (data['available'] as List? ?? const []).map((e) => e.toString()).toList();
+      final avail = (data['available'] as List? ?? const [])
+          .map((e) => e.toString())
+          .toList();
       if (avail.isNotEmpty) return avail.take(12).toList();
     } catch (_) {}
     return const ['👍', '❤', '😂', '🔥', '🎉', '😢', '🙏', '👀'];
   }
 
-  Future<List<StickerPack>> fetchStickerPacks() async {
-    try {
-      final data = await _getJson('/api/stickers/packs');
-      final list = (data['packs'] ?? data['telegram'] ?? const []) as List;
-      return list
-          .whereType<Map<String, dynamic>>()
-          .map(StickerPack.fromJson)
-          .toList();
-    } catch (_) {
-      return const [];
-    }
+  Future<StickerLibrary> fetchStickerLibrary() async {
+    return StickerLibrary.fromJson(await _getJson('/api/stickers/packs'));
   }
 
   Future<List<StickerItem>> fetchStickerPackItems(String shortName) async {
-    try {
-      final data = await _getJson('/api/stickers/tg/${Uri.encodeComponent(shortName)}');
-      return (data['stickers'] as List? ?? const [])
-          .whereType<Map<String, dynamic>>()
-          .map(StickerItem.fromJson)
-          .toList();
-    } catch (_) {
-      return const [];
-    }
+    final data = await _getJson(
+      '/api/stickers/tg/${Uri.encodeComponent(shortName)}',
+    );
+    return (data['stickers'] as List? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(StickerItem.fromJson)
+        .toList();
   }
 
   Future<ChatMessage?> sendSticker(
@@ -304,75 +385,90 @@ class ChatApi {
     final data = await _postJson('/api/stickers/send', {
       'chatId': chatId,
       'kind': 'tg',
-      'id': sticker.id,
+      'docId': sticker.id,
       'accessHash': sticker.accessHash,
       'fileReferenceB64': sticker.fileReferenceB64,
-      if (threadId > 0) 'threadId': threadId,
+      // The server replies to the topic root; the General topic has none.
+      if (threadId > kGeneralTopicId) 'threadId': threadId,
       if (replyTo > 0) 'replyTo': replyTo,
     });
-    return data['message'] is Map<String, dynamic>
-        ? ChatMessage.fromJson(data['message'] as Map<String, dynamic>)
-        : null;
+    final msg = _messageOf(data);
+    if (msg == null || threadId <= 0 || msg.threadId > 0) return msg;
+    return ChatMessage.fromJson({
+      ...data['message'] as Map<String, dynamic>,
+      'threadId': threadId,
+    });
   }
 
   /// Fetches extended group info, members, forum topics, and active call state.
-  /// Gracefully degrades when optional server routes are not present.
-  Future<ChatInfoBundle> fetchChatInfo(ChatDialog chat) async {
+  /// WhatsApp bridge chats are topics of one bridge group: its info is not about the contact.
+  Future<ChatInfoBundle> fetchChatInfo(
+    ChatDialog chat, {
+    bool fresh = false,
+  }) async {
     String description = chat.description;
     int membersCount = chat.membersCount;
     var members = <GroupMember>[];
     var topics = <ForumTopic>[];
     var call = GroupCallState(active: chat.hasActiveCall);
+    var isForum = chat.isForum;
 
-    final encodedId = Uri.encodeComponent(chat.chatId);
+    if (chat.kind == ChatKind.wa) {
+      return ChatInfoBundle(
+        description: description,
+        membersCount: membersCount,
+        call: call,
+      );
+    }
+    final base = _chat(chat.chatId);
 
     try {
-      final info = await _getJson('/api/chats/$encodedId/info');
-      description = (info['description'] ?? info['about'] ?? description).toString();
+      final info = await _getJson('$base/info${fresh ? '?fresh=1' : ''}');
+      description = (info['description'] ?? description).toString();
       membersCount = (info['membersCount'] as num?)?.toInt() ?? membersCount;
-      if (info['members'] is List) {
-        members = (info['members'] as List)
-            .whereType<Map<String, dynamic>>()
-            .map(GroupMember.fromJson)
-            .toList();
-      }
-      if (info['topics'] is List) {
-        topics = (info['topics'] as List)
-            .whereType<Map<String, dynamic>>()
-            .map(ForumTopic.fromJson)
-            .toList();
-      }
+      isForum = isForum || info['isForum'] == true;
       if (info['call'] is Map<String, dynamic>) {
         call = GroupCallState.fromJson(info['call'] as Map<String, dynamic>);
       }
+    } on UnauthorizedException {
+      rethrow;
     } catch (_) {}
 
-    if (members.isEmpty && (chat.kind == ChatKind.group || chat.kind == ChatKind.channel)) {
-      try {
-        final mData = await _getJson('/api/chats/$encodedId/members');
-        members = (mData['members'] as List? ?? const [])
-            .whereType<Map<String, dynamic>>()
-            .map(GroupMember.fromJson)
-            .toList();
-      } catch (_) {}
+    final futures = <Future<void>>[];
+    if (chat.kind == ChatKind.group || chat.kind == ChatKind.channel) {
+      futures.add(() async {
+        try {
+          final mData = await _getJson('$base/members');
+          members = (mData['members'] as List? ?? const [])
+              .whereType<Map<String, dynamic>>()
+              .map(GroupMember.fromJson)
+              .toList();
+        } catch (_) {}
+      }());
     }
-
-    if (topics.isEmpty && chat.isForum) {
-      try {
-        final tData = await _getJson('/api/chats/$encodedId/topics');
-        topics = (tData['topics'] as List? ?? const [])
-            .whereType<Map<String, dynamic>>()
-            .map(ForumTopic.fromJson)
-            .toList();
-      } catch (_) {}
+    if (isForum) {
+      futures.add(() async {
+        try {
+          final tData = await _getJson('$base/topics');
+          topics = (tData['topics'] as List? ?? const [])
+              .whereType<Map<String, dynamic>>()
+              .map(ForumTopic.fromJson)
+              .where((t) => t.id > 0)
+              .toList();
+        } catch (_) {}
+      }());
     }
-
-    try {
-      final cData = await _getJson('/api/chats/$encodedId/call');
-      call = cData['call'] is Map<String, dynamic>
-          ? GroupCallState.fromJson(cData['call'] as Map<String, dynamic>)
-          : GroupCallState.fromJson(cData);
-    } catch (_) {}
+    if (chat.supportsGroupCall) {
+      futures.add(() async {
+        try {
+          final cData = await _getJson('$base/call');
+          call = cData['call'] is Map<String, dynamic>
+              ? GroupCallState.fromJson(cData['call'] as Map<String, dynamic>)
+              : GroupCallState.fromJson(cData);
+        } catch (_) {}
+      }());
+    }
+    await Future.wait(futures);
 
     return ChatInfoBundle(
       description: description,
@@ -383,18 +479,84 @@ class ChatApi {
     );
   }
 
+  /// `start | leave | mute | end`. Joining with audio needs WebRTC (the browser); the server
+  /// answers 501 `webrtc_required` for `join` from this app.
   Future<GroupCallState> callAction(
     String chatId,
     String action, {
     bool? muted,
   }) async {
-    final data = await _postJson(
-      '/api/chats/${Uri.encodeComponent(chatId)}/call/$action',
-      {'muted': ?muted},
-    );
+    final data = await _postJson('${_chat(chatId)}/call/$action', {
+      'muted': ?muted,
+    });
     if (data['call'] is Map<String, dynamic>) {
       return GroupCallState.fromJson(data['call'] as Map<String, dynamic>);
     }
     return GroupCallState.fromJson(data);
+  }
+
+  // ---- End-to-end encryption (keys live on the chat server, see chat/src/e2ee.js) ----
+
+  Future<E2eeStatus> fetchE2eeStatus(String chatId, {int threadId = 0}) async {
+    final qs = threadId > 0 ? '?threadId=$threadId' : '';
+    return E2eeStatus.fromJson(await _getJson('${_chat(chatId)}/e2ee$qs'));
+  }
+
+  /// Direct chats: turns on the post-quantum key exchange (no passphrase needed).
+  Future<E2eeStatus> enableE2ee(String chatId, {int threadId = 0}) async {
+    return E2eeStatus.fromJson(
+      await _postJson('${_chat(chatId)}/e2ee/enable', {
+        if (threadId > 0) 'threadId': threadId,
+      }),
+    );
+  }
+
+  /// Adds a shared passphrase in the mobile-compatible format. [enable] = false only reads
+  /// older messages with it; true also encrypts new messages.
+  Future<E2eeStatus> setE2eePassphrase(
+    String chatId,
+    String passphrase, {
+    required bool enable,
+    bool currentlyEnabled = false,
+    bool isDm = false,
+    int threadId = 0,
+  }) async {
+    // Groups switch encryption on through /enable; everything else goes through /passphrase.
+    final route = enable && !currentlyEnabled && !isDm
+        ? 'enable'
+        : 'passphrase';
+    return E2eeStatus.fromJson(
+      await _postJson('${_chat(chatId)}/e2ee/$route', {
+        'passphrase': passphrase,
+        'enable': enable,
+        'compat': true,
+        if (threadId > 0) 'threadId': threadId,
+      }),
+    );
+  }
+
+  Future<E2eeStatus> disableE2ee(String chatId, {int threadId = 0}) async {
+    return E2eeStatus.fromJson(
+      await _postJson('${_chat(chatId)}/e2ee/disable', {
+        if (threadId > 0) 'threadId': threadId,
+      }),
+    );
+  }
+
+  Future<E2eeStatus> announceE2eeKey(String chatId) async {
+    return E2eeStatus.fromJson(
+      await _postJson('${_chat(chatId)}/e2ee/announce', {}),
+    );
+  }
+
+  Future<E2eeStatus> verifyE2eePeer(
+    String chatId,
+    String fingerprintHex,
+  ) async {
+    return E2eeStatus.fromJson(
+      await _postJson('${_chat(chatId)}/e2ee/verify', {
+        'fingerprint': fingerprintHex,
+      }),
+    );
   }
 }

@@ -13,21 +13,23 @@ abstract class E2eeKeyStore {
 
 class SecureE2eeKeyStore implements E2eeKeyStore {
   SecureE2eeKeyStore([FlutterSecureStorage? storage])
-      : _storage = storage ?? const FlutterSecureStorage();
+    : _storage = storage ?? const FlutterSecureStorage();
 
   final FlutterSecureStorage _storage;
 
   String _storageKey(String chatKey) => 'noemt_chat_e2ee_$chatKey';
 
   @override
-  Future<String?> readKey(String chatKey) => _storage.read(key: _storageKey(chatKey));
+  Future<String?> readKey(String chatKey) =>
+      _storage.read(key: _storageKey(chatKey));
 
   @override
   Future<void> writeKey(String chatKey, String passphrase) =>
       _storage.write(key: _storageKey(chatKey), value: passphrase);
 
   @override
-  Future<void> deleteKey(String chatKey) => _storage.delete(key: _storageKey(chatKey));
+  Future<void> deleteKey(String chatKey) =>
+      _storage.delete(key: _storageKey(chatKey));
 }
 
 class MemoryE2eeKeyStore implements E2eeKeyStore {
@@ -37,7 +39,8 @@ class MemoryE2eeKeyStore implements E2eeKeyStore {
   Future<String?> readKey(String chatKey) async => _keys[chatKey];
 
   @override
-  Future<void> writeKey(String chatKey, String passphrase) async => _keys[chatKey] = passphrase;
+  Future<void> writeKey(String chatKey, String passphrase) async =>
+      _keys[chatKey] = passphrase;
 
   @override
   Future<void> deleteKey(String chatKey) async => _keys.remove(chatKey);
@@ -46,7 +49,8 @@ class MemoryE2eeKeyStore implements E2eeKeyStore {
 /// Optional per-chat AES-256-GCM end-to-end encryption compatible with
 /// `chat` web's `🔒 [noemt-e2ee:v1:...]` envelope format.
 class ChatE2eeService {
-  ChatE2eeService({E2eeKeyStore? store}) : _store = store ?? SecureE2eeKeyStore();
+  ChatE2eeService({E2eeKeyStore? store})
+    : _store = store ?? SecureE2eeKeyStore();
 
   static const String prefix = '🔒 [noemt-e2ee:v1:';
   static const String suffix = ']';
@@ -85,7 +89,11 @@ class ChatE2eeService {
     return false;
   }
 
-  Future<void> unlockChat(String chatKey, String passphrase, {bool persist = true}) async {
+  Future<void> unlockChat(
+    String chatKey,
+    String passphrase, {
+    bool persist = true,
+  }) async {
     final clean = passphrase.trim();
     if (clean.isEmpty) return;
     _unlockedKeys[chatKey] = clean;
@@ -140,7 +148,9 @@ class ChatE2eeService {
   Future<String?> decrypt(String envelope, String passphrase) async {
     final trimmed = envelope.trim();
     if (!isEncryptedText(trimmed) || passphrase.isEmpty) return null;
-    final payload = trimmed.substring(prefix.length, trimmed.length - suffix.length).trim();
+    final payload = trimmed
+        .substring(prefix.length, trimmed.length - suffix.length)
+        .trim();
     if (payload.isEmpty) return null;
 
     try {

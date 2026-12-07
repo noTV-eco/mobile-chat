@@ -10,7 +10,10 @@ import '../models/chat_models.dart';
 
 enum WsConnectionState { disconnected, connecting, connected, reconnecting }
 
-typedef WsChannelFactory = WebSocketChannel Function(Uri uri, Map<String, dynamic> headers);
+typedef WsChannelFactory = WebSocketChannel Function(
+  Uri uri,
+  Map<String, dynamic> headers,
+);
 
 /// Manages the live `/ws` WebSocket connection to `chat.noemt.dev`
 /// with authenticated Cookie + Origin headers and exponential backoff reconnect.
@@ -19,8 +22,10 @@ class ChatWsService {
     required this.auth,
     this.wsOrigin = kChatWsOrigin,
     WsChannelFactory? channelFactory,
-  }) : _channelFactory = channelFactory ??
-            ((uri, headers) => IOWebSocketChannel.connect(uri, headers: headers));
+  }) : _channelFactory =
+           channelFactory ??
+           ((uri, headers) =>
+               IOWebSocketChannel.connect(uri, headers: headers));
 
   final ChatAuthClient auth;
   final String wsOrigin;
@@ -72,44 +77,81 @@ class ChatWsService {
     _setState(WsConnectionState.disconnected);
   }
 
+  /// Reconnects right away (e.g. when the app returns to the foreground).
+  void reconnectNow() {
+    if (!_running || _disposed) return;
+    if (_state == WsConnectionState.connected) return;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _attempt = 0;
+    _connect();
+  }
+
   void _connect() {
     if (!_running || _disposed) return;
-    _setState(_attempt == 0 ? WsConnectionState.connecting : WsConnectionState.reconnecting);
+    _sub?.cancel();
+    _sub = null;
+    _setState(
+      _attempt == 0
+          ? WsConnectionState.connecting
+          : WsConnectionState.reconnecting,
+    );
 
     final uri = Uri.parse('$wsOrigin/ws');
     final headers = <String, dynamic>{...auth.authHeaders()};
 
+    final WebSocketChannel channel;
     try {
-      _channel = _channelFactory(uri, headers);
-      _setState(WsConnectionState.connected);
-      _attempt = 0;
-
-      _sub = _channel!.stream.listen(
-        (raw) {
-          if (raw is! String) return;
-          try {
-            final decoded = jsonDecode(raw);
-            if (decoded is Map<String, dynamic>) {
-              final ev = ChatWsEvent.tryParse(decoded);
-              if (ev != null && !_disposed) {
-                _eventsCtrl.add(ev);
-              }
-            }
-          } catch (_) {}
-        },
-        onError: (_) => _scheduleReconnect(),
-        onDone: _scheduleReconnect,
-        cancelOnError: true,
-      );
+      channel = _channelFactory(uri, headers);
     } catch (_) {
       _scheduleReconnect();
+      return;
     }
+    _channel = channel;
+
+    // Only a finished handshake counts as connected (the server rejects bad sessions/origins
+    // during the upgrade).
+    channel.ready.then(
+      (_) {
+        if (!identical(_channel, channel) || !_running || _disposed) return;
+        _attempt = 0;
+        _setState(WsConnectionState.connected);
+      },
+      onError: (_) {
+        if (identical(_channel, channel)) _scheduleReconnect();
+      },
+    );
+
+    _sub = channel.stream.listen(
+      (raw) {
+        if (raw is! String) return;
+        try {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map<String, dynamic>) {
+            final ev = ChatWsEvent.tryParse(decoded);
+            if (ev != null && !_disposed) {
+              _eventsCtrl.add(ev);
+            }
+          }
+        } catch (_) {}
+      },
+      onError: (_) {
+        if (identical(_channel, channel)) _scheduleReconnect();
+      },
+      onDone: () {
+        if (identical(_channel, channel)) _scheduleReconnect();
+      },
+      cancelOnError: true,
+    );
   }
 
   void _scheduleReconnect() {
     if (!_running || _disposed) return;
     _sub?.cancel();
     _sub = null;
+    try {
+      _channel?.sink.close();
+    } catch (_) {}
     _channel = null;
     _setState(WsConnectionState.reconnecting);
     final delay = backoffForAttempt(_attempt);

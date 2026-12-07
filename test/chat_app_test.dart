@@ -54,7 +54,8 @@ class _FakeWebSocketSink implements WebSocketSink {
   void add(dynamic data) => _ctrl.add(data);
 
   @override
-  void addError(Object error, [StackTrace? stackTrace]) => _ctrl.addError(error, stackTrace);
+  void addError(Object error, [StackTrace? stackTrace]) =>
+      _ctrl.addError(error, stackTrace);
 
   @override
   Future<dynamic> addStream(Stream<dynamic> stream) => _ctrl.addStream(stream);
@@ -74,8 +75,14 @@ void main() {
     );
     expect(ChatL10n.resolve(accountLang: 'de').t('filter_group'), 'Gruppen');
     expect(ChatL10n.resolve(accountLang: 'en').t('filter_group'), 'Groups');
-    expect(ChatL10n.resolve(deviceLocale: const Locale('de', 'DE')).isGerman, isTrue);
-    expect(ChatL10n.resolve(deviceLocale: const Locale('en', 'US')).isGerman, isFalse);
+    expect(
+      ChatL10n.resolve(deviceLocale: const Locale('de', 'DE')).isGerman,
+      isTrue,
+    );
+    expect(
+      ChatL10n.resolve(deviceLocale: const Locale('en', 'US')).isGerman,
+      isFalse,
+    );
   });
 
   test('ChatDialog, ChatMessage, and ChatWsEvent JSON parsing', () {
@@ -95,7 +102,10 @@ void main() {
     expect(dialog.kind, ChatKind.wa);
     expect(dialog.pinned, isTrue);
     expect(dialog.unreadCount, 4);
-    expect(dialog.avatarUrl(), 'https://chat.noemt.dev/api/avatar/wa/491234%40s.whatsapp.net');
+    expect(
+      dialog.avatarUrl(),
+      'https://chat.noemt.dev/api/avatar/wa/491234%40s.whatsapp.net',
+    );
 
     final msg = ChatMessage.fromJson({
       'id': 901,
@@ -110,7 +120,7 @@ void main() {
       'mediaType': 'voice',
       'mediaDuration': 12.4,
       'reactions': [
-        {'kind': 'emoji', 'emoji': '🔥', 'count': 2, 'chosen': true}
+        {'kind': 'emoji', 'emoji': '🔥', 'count': 2, 'chosen': true},
       ],
       'replyTo': 880,
       'replyPreview': {'id': 880, 'senderName': 'You', 'text': 'Original'},
@@ -120,7 +130,10 @@ void main() {
     expect(msg.reactions.single.emoji, '🔥');
     expect(msg.reactions.single.chosen, isTrue);
     expect(msg.replyPreview?.text, 'Original');
-    expect(msg.mediaUrl('-100123', thumb: true), 'https://chat.noemt.dev/api/media/-100123/901?thumb=1');
+    expect(
+      msg.mediaUrl('-100123', thumb: true),
+      'https://chat.noemt.dev/api/media/-100123/901?thumb=1',
+    );
 
     final wsNew = ChatWsEvent.tryParse({
       'type': 'new_message',
@@ -143,7 +156,12 @@ void main() {
     final wsCall = ChatWsEvent.tryParse({
       'type': 'group_call',
       'chatId': '-100123',
-      'call': {'active': true, 'participantsCount': 3, 'joined': true, 'muted': false},
+      'call': {
+        'active': true,
+        'participantsCount': 3,
+        'joined': true,
+        'muted': false,
+      },
     });
     expect(wsCall, isA<WsCallUpdate>());
     expect((wsCall as WsCallUpdate).call.participantsCount, 3);
@@ -156,7 +174,10 @@ void main() {
     await e2ee.unlockChat('123:0', 'correct-horse-battery-staple');
     expect(e2ee.isUnlocked('123:0'), isTrue);
 
-    final encrypted = await e2ee.encrypt('Secret message 🚀', 'correct-horse-battery-staple');
+    final encrypted = await e2ee.encrypt(
+      'Secret message 🚀',
+      'correct-horse-battery-staple',
+    );
     expect(ChatE2eeService.isEncryptedText(encrypted), isTrue);
     expect(encrypted.startsWith('🔒 [noemt-e2ee:v1:'), isTrue);
     expect(encrypted.endsWith(']'), isTrue);
@@ -166,16 +187,28 @@ void main() {
     expect(await e2ee.decrypt(encrypted, 'wrong-passphrase'), isNull);
 
     // Also verify packed binary format compatibility: base64(salt[16] || iv[12] || ct || tag[16])
-    final pbkdf2 = Pbkdf2(macAlgorithm: Hmac.sha256(), iterations: 100000, bits: 256);
+    final pbkdf2 = Pbkdf2(
+      macAlgorithm: Hmac.sha256(),
+      iterations: 100000,
+      bits: 256,
+    );
     final salt = Uint8List.fromList(List.generate(16, (i) => i + 1));
     final iv = Uint8List.fromList(List.generate(12, (i) => i + 20));
-    final key = await pbkdf2.deriveKey(secretKey: SecretKey(utf8.encode('demo-key')), nonce: salt);
-    final box = await AesGcm.with256bits().encrypt(utf8.encode('Packed hello'), secretKey: key, nonce: iv);
-    final packed = Uint8List(16 + 12 + box.cipherText.length + box.mac.bytes.length)
-      ..setAll(0, salt)
-      ..setAll(16, iv)
-      ..setAll(28, box.cipherText)
-      ..setAll(28 + box.cipherText.length, box.mac.bytes);
+    final key = await pbkdf2.deriveKey(
+      secretKey: SecretKey(utf8.encode('demo-key')),
+      nonce: salt,
+    );
+    final box = await AesGcm.with256bits().encrypt(
+      utf8.encode('Packed hello'),
+      secretKey: key,
+      nonce: iv,
+    );
+    final packed =
+        Uint8List(16 + 12 + box.cipherText.length + box.mac.bytes.length)
+          ..setAll(0, salt)
+          ..setAll(16, iv)
+          ..setAll(28, box.cipherText)
+          ..setAll(28 + box.cipherText.length, box.mac.bytes);
     final packedEnvelope = '🔒 [noemt-e2ee:v1:${base64Encode(packed)}]';
     expect(await e2ee.decrypt(packedEnvelope, 'demo-key'), 'Packed hello');
 
@@ -203,7 +236,13 @@ void main() {
       if (req.url.path == '/api/auth/sign-in') {
         final body = jsonDecode(req.body) as Map<String, dynamic>;
         if ((body['password'] ?? '').toString().isEmpty) {
-          return http.Response(jsonEncode({'needsPassword': true, 'error': '2FA password required.'}), 401);
+          return http.Response(
+            jsonEncode({
+              'needsPassword': true,
+              'error': '2FA password required.',
+            }),
+            401,
+          );
         }
         return http.Response(jsonEncode({'ok': true}), 200);
       }
@@ -258,7 +297,12 @@ void main() {
         return http.Response(
           jsonEncode({
             'ok': true,
-            'message': {'id': 55, 'displayText': 'Hi there', 'out': true, 'date': 1733500500},
+            'message': {
+              'id': 55,
+              'displayText': 'Hi there',
+              'out': true,
+              'date': 1733500500,
+            },
           }),
           200,
         );
@@ -268,7 +312,7 @@ void main() {
           jsonEncode({
             'ok': true,
             'reactions': [
-              {'kind': 'emoji', 'emoji': '👍', 'count': 1, 'chosen': true}
+              {'kind': 'emoji', 'emoji': '👍', 'count': 1, 'chosen': true},
             ],
           }),
           200,
@@ -278,7 +322,12 @@ void main() {
       if (req.url.path == '/api/chats/100/call/join') {
         return http.Response(
           jsonEncode({
-            'call': {'active': true, 'joined': true, 'muted': false, 'participantsCount': 2},
+            'call': {
+              'active': true,
+              'joined': true,
+              'muted': false,
+              'participantsCount': 2,
+            },
           }),
           200,
         );
@@ -299,13 +348,18 @@ void main() {
 
     final sent = await api.sendMessage('100', text: 'Hi there', replyTo: 12);
     expect(sent?.id, 55);
-    expect(recorded['/api/chats/100/send'], {'text': 'Hi there', 'replyTo': 12});
+    expect(recorded['/api/chats/100/send'], {
+      'text': 'Hi there',
+      'replyTo': 12,
+    });
 
     await api.editMessage('100', 55, 'Edited');
     expect(recorded['/api/chats/100/edit'], {'msgId': 55, 'text': 'Edited'});
 
     await api.deleteMessages('100', [55]);
-    expect(recorded['/api/chats/100/delete'], {'msgIds': [55]});
+    expect(recorded['/api/chats/100/delete'], {
+      'msgIds': [55],
+    });
 
     final reacts = await api.react('100', msgId: 55, emoji: '👍');
     expect(reacts.single.emoji, '👍');
@@ -327,199 +381,229 @@ void main() {
     expect(info.members, isEmpty);
   });
 
-  test('ChatWsService computes exponential backoff and streams decoded events', () async {
-    expect(ChatWsService.backoffForAttempt(0), const Duration(seconds: 1));
-    expect(ChatWsService.backoffForAttempt(1), const Duration(seconds: 2));
-    expect(ChatWsService.backoffForAttempt(2), const Duration(seconds: 4));
-    expect(ChatWsService.backoffForAttempt(5), const Duration(seconds: 30));
+  test(
+    'ChatWsService computes exponential backoff and streams decoded events',
+    () async {
+      expect(ChatWsService.backoffForAttempt(0), const Duration(seconds: 1));
+      expect(ChatWsService.backoffForAttempt(1), const Duration(seconds: 2));
+      expect(ChatWsService.backoffForAttempt(2), const Duration(seconds: 4));
+      expect(ChatWsService.backoffForAttempt(5), const Duration(seconds: 30));
 
-    final incoming = StreamController<dynamic>();
-    final outgoing = StreamController<dynamic>();
-    Map<String, dynamic>? capturedHeaders;
+      final incoming = StreamController<dynamic>();
+      final outgoing = StreamController<dynamic>();
+      Map<String, dynamic>? capturedHeaders;
 
-    final store = MemoryCookieStore();
-    await store.write(cookie: 'ws_cookie');
-    final auth = ChatAuthClient(httpClient: MockClient((_) async => http.Response('{}', 200)), store: store);
-    await auth.load();
+      final store = MemoryCookieStore();
+      await store.write(cookie: 'ws_cookie');
+      final auth = ChatAuthClient(
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+        store: store,
+      );
+      await auth.load();
 
-    final ws = ChatWsService(
-      auth: auth,
-      channelFactory: (uri, headers) {
-        capturedHeaders = headers;
-        return _FakeWebSocketChannel(incoming, outgoing);
-      },
-    );
+      final ws = ChatWsService(
+        auth: auth,
+        channelFactory: (uri, headers) {
+          capturedHeaders = headers;
+          return _FakeWebSocketChannel(incoming, outgoing);
+        },
+      );
 
-    final received = <ChatWsEvent>[];
-    final sub = ws.events.listen(received.add);
-    ws.start();
+      final received = <ChatWsEvent>[];
+      final sub = ws.events.listen(received.add);
+      ws.start();
 
-    expect(capturedHeaders?['Origin'], 'https://chat.noemt.dev');
-    expect(capturedHeaders?['Cookie'], 'noemt_sso=ws_cookie');
+      expect(capturedHeaders?['Origin'], 'https://chat.noemt.dev');
+      expect(capturedHeaders?['Cookie'], 'noemt_sso=ws_cookie');
 
-    incoming.add(jsonEncode({
-      'type': 'typing',
-      'chatId': '100',
-      'threadId': 0,
-      'senderName': 'Alice',
-    }));
-    await Future<void>.delayed(Duration.zero);
+      incoming.add(
+        jsonEncode({
+          'type': 'typing',
+          'chatId': '100',
+          'threadId': 0,
+          'senderName': 'Alice',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
 
-    expect(received, hasLength(1));
-    expect(received.single, isA<WsTyping>());
+      expect(received, hasLength(1));
+      expect(received.single, isA<WsTyping>());
 
-    await sub.cancel();
-    ws.dispose();
-    await incoming.close();
-  });
+      await sub.cancel();
+      ws.dispose();
+      await incoming.close();
+    },
+  );
 
-  testWidgets('ChatHomeScreen adapts between Phone single-pane, Tablet 2-pane, and Wide Tablet 3-pane',
-      (tester) async {
-    final mockClient = MockClient((req) async {
-      if (req.url.path == '/api/chats') {
-        return http.Response(
-          jsonEncode({
-            'chats': [
-              {
-                'key': '100:0',
-                'chatId': '100',
-                'threadId': 0,
-                'title': 'Dev Team',
-                'kind': 'group',
-                'membersCount': 5,
-                'pinned': true,
-                'lastMessage': 'Build green',
-                'date': 1733500100,
-                'unreadCount': 2,
-              },
-              {
-                'key': '200:9',
-                'chatId': '200',
-                'threadId': 9,
-                'title': 'Mom WhatsApp',
-                'kind': 'wa',
-                'waJid': '49111@s.whatsapp.net',
-                'lastMessage': 'Dinner at 7',
-                'date': 1733500000,
-              },
-            ],
-          }),
-          200,
-        );
-      }
-      if (req.url.path == '/api/chats/100/messages') {
-        return http.Response(
-          jsonEncode({
-            'messages': [
-              {
-                'id': 1,
-                'displayText': 'Build green',
-                'date': 1733500100,
-                'out': false,
-                'senderId': '50',
-                'senderName': 'Clara',
-              },
-            ],
-            'hasMore': false,
-          }),
-          200,
-        );
-      }
-      if (req.url.path == '/api/reactions/available') {
-        return http.Response(
-          jsonEncode({'top': ['👍', '❤']}),
-          200,
-          headers: {'content-type': 'application/json; charset=utf-8'},
-        );
-      }
-      return http.Response(jsonEncode({'ok': true}), 200);
-    });
+  testWidgets(
+    'ChatHomeScreen adapts between Phone single-pane, Tablet 2-pane, and Wide Tablet 3-pane',
+    (tester) async {
+      final mockClient = MockClient((req) async {
+        if (req.url.path == '/api/chats') {
+          return http.Response(
+            jsonEncode({
+              'chats': [
+                {
+                  'key': '100:0',
+                  'chatId': '100',
+                  'threadId': 0,
+                  'title': 'Dev Team',
+                  'kind': 'group',
+                  'membersCount': 5,
+                  'pinned': true,
+                  'lastMessage': 'Build green',
+                  'date': 1733500100,
+                  'unreadCount': 2,
+                },
+                {
+                  'key': '200:9',
+                  'chatId': '200',
+                  'threadId': 9,
+                  'title': 'Mom WhatsApp',
+                  'kind': 'wa',
+                  'waJid': '49111@s.whatsapp.net',
+                  'lastMessage': 'Dinner at 7',
+                  'date': 1733500000,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/chats/100/messages') {
+          return http.Response(
+            jsonEncode({
+              'messages': [
+                {
+                  'id': 1,
+                  'displayText': 'Build green',
+                  'date': 1733500100,
+                  'out': false,
+                  'senderId': '50',
+                  'senderName': 'Clara',
+                },
+              ],
+              'hasMore': false,
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/reactions/available') {
+          return http.Response(
+            jsonEncode({
+              'top': ['👍', '❤'],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response(jsonEncode({'ok': true}), 200);
+      });
 
-    final auth = ChatAuthClient(httpClient: mockClient, store: MemoryCookieStore());
-    final api = ChatApi(auth: auth, httpClient: mockClient);
-    final e2ee = ChatE2eeService(store: MemoryE2eeKeyStore());
-    const session = ChatSession(
-      ssoAuthenticated: true,
-      tgAuthorized: true,
-      email: 'owner@noemt.dev',
-    );
-    const l10n = ChatL10n('en');
+      final auth = ChatAuthClient(
+        httpClient: mockClient,
+        store: MemoryCookieStore(),
+      );
+      final api = ChatApi(auth: auth, httpClient: mockClient);
+      final e2ee = ChatE2eeService(store: MemoryE2eeKeyStore());
+      const session = ChatSession(
+        ssoAuthenticated: true,
+        tgAuthorized: true,
+        email: 'owner@noemt.dev',
+      );
+      const l10n = ChatL10n('en');
 
-    // 1. Phone layout (< 600px): shows chat list only until a chat is tapped
-    tester.view.physicalSize = const Size(420, 820);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.resetPhysicalSize);
+      // 1. Phone layout (< 600px): shows chat list only until a chat is tapped
+      tester.view.physicalSize = const Size(420, 820);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ChatHomeScreen(
-          api: api,
-          auth: auth,
-          e2ee: e2ee,
-          session: session,
-          l10n: l10n,
-          themeMode: ThemeMode.dark,
-          languageOverride: 'en',
-          onThemeModeChanged: (_) {},
-          onLanguageChanged: (_) {},
-          onSessionChanged: (_) {},
-          enableLiveSocket: false,
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ChatHomeScreen(
+            api: api,
+            auth: auth,
+            e2ee: e2ee,
+            session: session,
+            l10n: l10n,
+            themeMode: ThemeMode.dark,
+            languageOverride: 'en',
+            onThemeModeChanged: (_) {},
+            onLanguageChanged: (_) {},
+            onSessionChanged: (_) {},
+            enableLiveSocket: false,
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.text('Dev Team'), findsOneWidget);
-    expect(find.text('Mom WhatsApp'), findsOneWidget);
-    expect(find.text('Select a conversation'), findsNothing);
+      expect(find.text('Dev Team'), findsOneWidget);
+      expect(find.text('Mom WhatsApp'), findsOneWidget);
+      expect(find.text('Select a conversation'), findsNothing);
 
-    // Filter by WhatsApp
-    await tester.tap(find.text('WhatsApp'));
-    await tester.pumpAndSettle();
-    expect(find.text('Mom WhatsApp'), findsOneWidget);
-    expect(find.text('Dev Team'), findsNothing);
+      // Filter by WhatsApp
+      await tester.drag(find.byType(ListView).first, const Offset(-240, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('WhatsApp'));
+      await tester.pumpAndSettle();
+      expect(find.text('Mom WhatsApp'), findsOneWidget);
+      expect(find.text('Dev Team'), findsNothing);
 
-    // Back to All
-    await tester.tap(find.text('All'));
-    await tester.pumpAndSettle();
+      // Back to All
+      await tester.drag(find.byType(ListView).first, const Offset(600, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('All'));
+      await tester.pumpAndSettle();
 
-    // 2. Tablet 2-pane layout (>= 600px)
-    tester.view.physicalSize = const Size(800, 900);
-    await tester.pumpAndSettle();
-    expect(find.text('Select a conversation'), findsOneWidget);
+      // 2. Tablet 2-pane layout (>= 600px)
+      tester.view.physicalSize = const Size(800, 900);
+      await tester.pumpAndSettle();
+      expect(find.text('Select a conversation'), findsOneWidget);
 
-    // Select Dev Team on wide tablet (>= 1024px) and open Room Details 3rd pane
-    tester.view.physicalSize = const Size(1240, 900);
-    await tester.pumpAndSettle();
+      // Select Dev Team on wide tablet (>= 1024px) and open Room Details 3rd pane
+      tester.view.physicalSize = const Size(1240, 900);
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Dev Team'));
-    await tester.pumpAndSettle();
-    expect(find.text('Clara'), findsOneWidget);
+      await tester.tap(find.text('Dev Team'));
+      await tester.pumpAndSettle();
+      expect(find.text('Clara'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Room details'));
-    await tester.pumpAndSettle();
-    expect(find.text('End-to-End Encryption'), findsOneWidget);
-    expect(find.text('Group Voice Chat'), findsOneWidget);
-  });
+      await tester.tap(find.byTooltip('Details'));
+      await tester.pumpAndSettle();
+      expect(find.text('End-to-end encryption'), findsOneWidget);
+      expect(find.text('Voice chat'), findsOneWidget);
+    },
+  );
 
-  testWidgets('ChatLoginScreen shows Telegram login when SSO is already authenticated', (tester) async {
-    final mockClient = MockClient((_) async => http.Response(jsonEncode({'ok': true}), 200));
-    final auth = ChatAuthClient(httpClient: mockClient, store: MemoryCookieStore());
-    const ssoOnlySession = ChatSession(ssoAuthenticated: true, tgAuthorized: false);
+  testWidgets(
+    'ChatLoginScreen shows Telegram login when SSO is already authenticated',
+    (tester) async {
+      final mockClient = MockClient(
+        (_) async => http.Response(jsonEncode({'ok': true}), 200),
+      );
+      final auth = ChatAuthClient(
+        httpClient: mockClient,
+        store: MemoryCookieStore(),
+      );
+      const ssoOnlySession = ChatSession(
+        ssoAuthenticated: true,
+        tgAuthorized: false,
+      );
 
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ChatLoginScreen(
-          auth: auth,
-          l10n: const ChatL10n('de'),
-          initialSession: ssoOnlySession,
-          onAuthenticated: (_) {},
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ChatLoginScreen(
+            auth: auth,
+            l10n: const ChatL10n('de'),
+            initialSession: ssoOnlySession,
+            onAuthenticated: (_) {},
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.text('Telegram verbinden'), findsOneWidget);
-    expect(find.text('Anmeldecode senden'), findsOneWidget);
-  });
+      expect(find.text('Telegram verbinden'), findsOneWidget);
+      expect(find.text('Anmeldecode senden'), findsOneWidget);
+    },
+  );
 }

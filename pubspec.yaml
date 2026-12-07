@@ -9,6 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
   material_ui: ^1.1.0
   cupertino_icons: ^1.0.8
   http: ^1.2.2
@@ -19,7 +21,9 @@ dependencies:
   flutter_local_notifications: ^18.0.1
   file_picker: ^10.0.0
   just_audio: ^0.9.43
-  cryptography: ^2.7.0
+  record: ^7.2.0
+  path_provider: ^2.1.5
+  cryptography: ^2.9.0
 
 dev_dependencies:
   flutter_test:

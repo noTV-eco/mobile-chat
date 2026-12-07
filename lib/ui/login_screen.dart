@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../auth/chat_auth.dart';
 import '../i18n/chat_l10n.dart';
+import '../i18n/chat_errors.dart';
 import '../models/chat_models.dart';
 
 /// Two-stage login screen:
@@ -83,21 +84,14 @@ class _ChatLoginScreenState extends State<ChatLoginScreen> {
       if (!mounted) return;
       switch (res) {
         case SsoLoginSuccess(:final session):
-          if (session.tgAuthorized) {
-            widget.onAuthenticated(session);
-          } else {
-            setState(() {
-              _ssoDone = true;
-              _ssoNeeds2fa = false;
-            });
-          }
+          widget.onAuthenticated(session);
         case SsoLoginNeeds2fa():
           setState(() => _ssoNeeds2fa = true);
-        case SsoLoginError(:final message):
-          setState(() => _error = message);
+        case SsoLoginError(:final code):
+          setState(() => _error = widget.l10n.t(code));
       }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = describeError(e, widget.l10n));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -112,7 +106,9 @@ class _ChatLoginScreenState extends State<ChatLoginScreen> {
       final err = await widget.auth.sendTelegramCode(_phoneCtrl.text);
       if (!mounted) return;
       if (err != null) {
-        setState(() => _error = err);
+        setState(
+          () => _error = err.startsWith('err_') ? widget.l10n.t(err) : err,
+        );
       } else {
         setState(() {
           _tgCodeSent = true;
@@ -120,7 +116,7 @@ class _ChatLoginScreenState extends State<ChatLoginScreen> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = describeError(e, widget.l10n));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -140,16 +136,16 @@ class _ChatLoginScreenState extends State<ChatLoginScreen> {
       switch (res) {
         case TgSignInSuccess(:final session):
           widget.onAuthenticated(session);
-        case TgSignInNeedsPassword(:final message):
+        case TgSignInNeedsPassword():
           setState(() {
             _tgNeedsPassword = true;
-            _error = message;
+            _error = widget.l10n.t('err_tg_password_needed');
           });
-        case TgSignInError(:final message):
-          setState(() => _error = message);
+        case TgSignInError(:final code):
+          setState(() => _error = widget.l10n.t(code));
       }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = describeError(e, widget.l10n));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -182,7 +178,9 @@ class _ChatLoginScreenState extends State<ChatLoginScreen> {
               child: Card(
                 child: Padding(
                   padding: const EdgeInsets.all(24),
-                  child: _ssoDone ? _buildTelegramStep(l10n, theme) : _buildSsoStep(l10n, theme),
+                  child: _ssoDone
+                      ? _buildTelegramStep(l10n, theme)
+                      : _buildSsoStep(l10n, theme),
                 ),
               ),
             ),
@@ -199,11 +197,17 @@ class _ChatLoginScreenState extends State<ChatLoginScreen> {
       children: [
         Row(
           children: [
-            Icon(Icons.forum_rounded, color: theme.colorScheme.primary, size: 28),
+            Icon(
+              Icons.forum_rounded,
+              color: theme.colorScheme.primary,
+              size: 28,
+            ),
             const SizedBox(width: 10),
             Text(
               l10n.t('app_title'),
-              style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+              style: theme.textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ],
         ),
@@ -259,10 +263,10 @@ class _ChatLoginScreenState extends State<ChatLoginScreen> {
           onPressed: _busy
               ? null
               : () => setState(() {
-                    _useCookie = !_useCookie;
-                    _ssoNeeds2fa = false;
-                    _error = null;
-                  }),
+                  _useCookie = !_useCookie;
+                  _ssoNeeds2fa = false;
+                  _error = null;
+                }),
           child: Text(_useCookie ? l10n.t('use_sso') : l10n.t('use_cookie')),
         ),
       ],
@@ -276,12 +280,18 @@ class _ChatLoginScreenState extends State<ChatLoginScreen> {
       children: [
         Row(
           children: [
-            Icon(Icons.send_rounded, color: theme.colorScheme.primary, size: 26),
+            Icon(
+              Icons.send_rounded,
+              color: theme.colorScheme.primary,
+              size: 26,
+            ),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
                 l10n.t('tg_connect_title'),
-                style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
           ],
@@ -319,14 +329,20 @@ class _ChatLoginScreenState extends State<ChatLoginScreen> {
         ],
         const SizedBox(height: 18),
         FilledButton(
-          onPressed: _busy ? null : (_tgCodeSent ? _submitTgSignIn : _sendTgCode),
+          onPressed: _busy
+              ? null
+              : (_tgCodeSent ? _submitTgSignIn : _sendTgCode),
           child: _busy
               ? const SizedBox(
                   height: 18,
                   width: 18,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : Text(_tgCodeSent ? l10n.t('sign_in_telegram') : l10n.t('send_login_code')),
+              : Text(
+                  _tgCodeSent
+                      ? l10n.t('sign_in_telegram')
+                      : l10n.t('send_login_code'),
+                ),
         ),
         if (_tgCodeSent) ...[
           const SizedBox(height: 6),
@@ -334,10 +350,10 @@ class _ChatLoginScreenState extends State<ChatLoginScreen> {
             onPressed: _busy
                 ? null
                 : () => setState(() {
-                      _tgCodeSent = false;
-                      _tgNeedsPassword = false;
-                      _error = null;
-                    }),
+                    _tgCodeSent = false;
+                    _tgNeedsPassword = false;
+                    _error = null;
+                  }),
             child: Text(l10n.t('change_phone')),
           ),
         ],
