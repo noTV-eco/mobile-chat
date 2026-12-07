@@ -17,7 +17,7 @@ dependencies:
   shared_preferences: ^2.3.3
   cached_network_image: ^3.4.1
   flutter_local_notifications: ^18.0.1
-  file_picker: ^8.1.4
+  file_picker: ^10.0.0
   just_audio: ^0.9.43
   cryptography: ^2.7.0
 
