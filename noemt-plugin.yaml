@@ -1,0 +1,15 @@
+id: mobile-chat
+name: Chat Mobile & Tablet
+kind: client
+version: 1.0.0
+repo: https://git.noemt.dev/noemt/mobile-chat.git
+description: Dedicated Flutter Android and iOS phone/tablet Telegram and WhatsApp-bridge client with adaptive split pane, live WebSocket updates, group info, voice chat controls, and optional E2EE.
+requires:
+  - sso
+  - chat
+  - design
+optional:
+  - telegram-bridge
+runtime:
+  type: flutter
+provides: {}
