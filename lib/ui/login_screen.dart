@@ -1,9 +1,12 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../auth/chat_auth.dart';
 import '../i18n/chat_l10n.dart';
 import '../i18n/chat_errors.dart';
 import '../models/chat_models.dart';
+import '../theme.dart';
+import 'widgets/brand_logo.dart';
 
 /// Two-stage login screen:
 /// 1) Noemt Account SSO (`account.noemt.dev` + 2FA or session cookie).
@@ -45,7 +48,42 @@ class _ChatLoginScreenState extends State<ChatLoginScreen> {
   bool _tgNeedsPassword = false;
 
   bool _busy = false;
+  bool _showPassword = false;
+  bool _showTgPassword = false;
   String? _error;
+
+  late final Listenable _fields = Listenable.merge([
+    _emailCtrl,
+    _passwordCtrl,
+    _totpCtrl,
+    _cookieCtrl,
+    _phoneCtrl,
+    _tgCodeCtrl,
+    _tgPassCtrl,
+  ]);
+
+  bool get _canSubmitSso {
+    if (_ssoNeeds2fa) return _totpCtrl.text.trim().isNotEmpty;
+    if (_useCookie) return _cookieCtrl.text.trim().isNotEmpty;
+    return _emailCtrl.text.trim().isNotEmpty && _passwordCtrl.text.isNotEmpty;
+  }
+
+  bool get _canSubmitTg {
+    if (!_tgCodeSent) return _phoneCtrl.text.trim().isNotEmpty;
+    if (_tgNeedsPassword && _tgPassCtrl.text.isEmpty) return false;
+    return _tgCodeCtrl.text.trim().isNotEmpty;
+  }
+
+  void _succeeded(ChatSession session) {
+    TextInput.finishAutofillContext();
+    HapticFeedback.lightImpact();
+    widget.onAuthenticated(session);
+  }
+
+  void _failed(String message) {
+    HapticFeedback.mediumImpact();
+    setState(() => _error = message);
+  }
 
   @override
   void didUpdateWidget(covariant ChatLoginScreen oldWidget) {
@@ -84,14 +122,14 @@ class _ChatLoginScreenState extends State<ChatLoginScreen> {
       if (!mounted) return;
       switch (res) {
         case SsoLoginSuccess(:final session):
-          widget.onAuthenticated(session);
+          _succeeded(session);
         case SsoLoginNeeds2fa():
           setState(() => _ssoNeeds2fa = true);
         case SsoLoginError(:final code):
-          setState(() => _error = widget.l10n.t(code));
+          _failed(widget.l10n.t(code));
       }
     } catch (e) {
-      if (mounted) setState(() => _error = describeError(e, widget.l10n));
+      if (mounted) _failed(describeError(e, widget.l10n));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -106,9 +144,7 @@ class _ChatLoginScreenState extends State<ChatLoginScreen> {
       final err = await widget.auth.sendTelegramCode(_phoneCtrl.text);
       if (!mounted) return;
       if (err != null) {
-        setState(
-          () => _error = err.startsWith('err_') ? widget.l10n.t(err) : err,
-        );
+        _failed(err.startsWith('err_') ? widget.l10n.t(err) : err);
       } else {
         setState(() {
           _tgCodeSent = true;
@@ -116,7 +152,7 @@ class _ChatLoginScreenState extends State<ChatLoginScreen> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _error = describeError(e, widget.l10n));
+      if (mounted) _failed(describeError(e, widget.l10n));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -135,17 +171,17 @@ class _ChatLoginScreenState extends State<ChatLoginScreen> {
       if (!mounted) return;
       switch (res) {
         case TgSignInSuccess(:final session):
-          widget.onAuthenticated(session);
+          _succeeded(session);
         case TgSignInNeedsPassword():
           setState(() {
             _tgNeedsPassword = true;
             _error = widget.l10n.t('err_tg_password_needed');
           });
         case TgSignInError(:final code):
-          setState(() => _error = widget.l10n.t(code));
+          _failed(widget.l10n.t(code));
       }
     } catch (e) {
-      if (mounted) setState(() => _error = describeError(e, widget.l10n));
+      if (mounted) _failed(describeError(e, widget.l10n));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -167,21 +203,43 @@ class _ChatLoginScreenState extends State<ChatLoginScreen> {
   Widget build(BuildContext context) {
     final l10n = widget.l10n;
     final theme = Theme.of(context);
+    final wide = MediaQuery.sizeOf(context).width >= 600;
+
+    final form = AnimatedSize(
+      duration: Motion.medium,
+      curve: Motion.curve,
+      alignment: Alignment.topCenter,
+      child: AnimatedSwitcher(
+        duration: Motion.medium,
+        child: KeyedSubtree(
+          key: ValueKey(_ssoDone),
+          child: _ssoDone
+              ? _buildTelegramStep(l10n, theme)
+              : _buildSsoStep(l10n, theme),
+        ),
+      ),
+    );
 
     return Scaffold(
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: EdgeInsets.symmetric(
+              horizontal: wide ? Insets.xl : Insets.lg,
+              vertical: Insets.xl,
+            ),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: _ssoDone
-                      ? _buildTelegramStep(l10n, theme)
-                      : _buildSsoStep(l10n, theme),
-                ),
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: AutofillGroup(
+                child: wide
+                    ? Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(Insets.xl),
+                          child: form,
+                        ),
+                      )
+                    : form,
               ),
             ),
           ),
@@ -190,178 +248,330 @@ class _ChatLoginScreenState extends State<ChatLoginScreen> {
     );
   }
 
-  Widget _buildSsoStep(ChatL10n l10n, ThemeData theme) {
+  Widget _header(
+    ThemeData theme, {
+    required String title,
+    required String subtitle,
+  }) {
     return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Icon(
-              Icons.forum_rounded,
-              color: theme.colorScheme.primary,
-              size: 28,
-            ),
-            const SizedBox(width: 10),
-            Text(
-              l10n.t('app_title'),
-              style: theme.textTheme.headlineSmall?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ],
+        const BrandLogo(size: 72),
+        const SizedBox(height: Insets.lg),
+        Semantics(
+          header: true,
+          child: Text(
+            title,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.headlineSmall,
+          ),
         ),
-        const SizedBox(height: 6),
-        Text(l10n.t('sso_subtitle'), style: theme.textTheme.bodySmall),
-        const SizedBox(height: 20),
-        if (_ssoNeeds2fa) ...[
-          TextField(
-            controller: _totpCtrl,
-            keyboardType: TextInputType.number,
-            decoration: InputDecoration(labelText: l10n.t('totp_code')),
-            onSubmitted: (_) => _submitSso(),
+        const SizedBox(height: Insets.sm),
+        Text(
+          subtitle,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
           ),
-        ] else if (_useCookie) ...[
-          TextField(
-            controller: _cookieCtrl,
-            decoration: InputDecoration(labelText: l10n.t('session_cookie')),
-            onSubmitted: (_) => _submitSso(),
-          ),
-        ] else ...[
-          TextField(
-            controller: _emailCtrl,
-            keyboardType: TextInputType.emailAddress,
-            autofillHints: const [AutofillHints.email],
-            decoration: InputDecoration(labelText: l10n.t('email')),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _passwordCtrl,
-            obscureText: true,
-            autofillHints: const [AutofillHints.password],
-            decoration: InputDecoration(labelText: l10n.t('password')),
-            onSubmitted: (_) => _submitSso(),
-          ),
-        ],
-        if (_error != null) ...[
-          const SizedBox(height: 12),
-          Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
-        ],
-        const SizedBox(height: 18),
-        FilledButton(
-          onPressed: _busy ? null : _submitSso,
-          child: _busy
-              ? const SizedBox(
-                  height: 18,
-                  width: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : Text(_ssoNeeds2fa ? l10n.t('verify_2fa') : l10n.t('sign_in')),
         ),
-        const SizedBox(height: 8),
-        TextButton(
-          onPressed: _busy
-              ? null
-              : () => setState(() {
-                  _useCookie = !_useCookie;
-                  _ssoNeeds2fa = false;
-                  _error = null;
-                }),
-          child: Text(_useCookie ? l10n.t('use_sso') : l10n.t('use_cookie')),
-        ),
+        const SizedBox(height: Insets.xl),
       ],
     );
   }
 
-  Widget _buildTelegramStep(ChatL10n l10n, ThemeData theme) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Icon(
-              Icons.send_rounded,
-              color: theme.colorScheme.primary,
-              size: 26,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                l10n.t('tg_connect_title'),
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
+  Widget _errorBanner(ThemeData theme) {
+    final scheme = theme.colorScheme;
+    return AnimatedSwitcher(
+      duration: Motion.fast,
+      child: _error == null
+          ? const SizedBox(width: double.infinity)
+          : Padding(
+              key: ValueKey(_error),
+              padding: const EdgeInsets.only(top: Insets.md),
+              child: Semantics(
+                liveRegion: true,
+                child: Container(
+                  padding: const EdgeInsets.all(Insets.md),
+                  decoration: BoxDecoration(
+                    color: scheme.errorContainer,
+                    borderRadius: BorderRadius.circular(Radii.md),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.error_outline_rounded,
+                        size: 20,
+                        color: scheme.onErrorContainer,
+                      ),
+                      const SizedBox(width: Insets.sm),
+                      Expanded(
+                        child: Text(
+                          _error!,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: scheme.onErrorContainer,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(l10n.t('tg_connect_subtitle'), style: theme.textTheme.bodySmall),
-        const SizedBox(height: 20),
-        if (!_tgCodeSent) ...[
-          TextField(
-            controller: _phoneCtrl,
-            keyboardType: TextInputType.phone,
-            decoration: InputDecoration(labelText: l10n.t('phone_number')),
-            onSubmitted: (_) => _sendTgCode(),
+    );
+  }
+
+  Widget _submitButton({
+    required String label,
+    required bool enabled,
+    required VoidCallback onPressed,
+  }) {
+    return FilledButton(
+      onPressed: _busy || !enabled ? null : onPressed,
+      child: AnimatedSwitcher(
+        duration: Motion.fast,
+        child: _busy
+            ? SizedBox(
+                key: const ValueKey('busy'),
+                height: 20,
+                width: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              )
+            : Text(label, key: ValueKey(label), textAlign: TextAlign.center),
+      ),
+    );
+  }
+
+  Widget _passwordToggle(ChatL10n l10n, bool visible, VoidCallback onTap) {
+    return IconButton(
+      tooltip: l10n.t(visible ? 'hide_password' : 'show_password'),
+      icon: Icon(
+        visible ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+      ),
+      onPressed: onTap,
+    );
+  }
+
+  Widget _buildSsoStep(ChatL10n l10n, ThemeData theme) {
+    return ListenableBuilder(
+      listenable: _fields,
+      builder: (context, _) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _header(
+            theme,
+            title: l10n.t('app_title'),
+            subtitle: l10n.t('sso_subtitle'),
           ),
-        ] else ...[
-          TextField(
-            controller: _tgCodeCtrl,
-            keyboardType: TextInputType.number,
-            decoration: InputDecoration(labelText: l10n.t('telegram_code')),
-            onSubmitted: (_) => _submitTgSignIn(),
-          ),
-          if (_tgNeedsPassword) ...[
-            const SizedBox(height: 12),
+          if (_ssoNeeds2fa) ...[
             TextField(
-              controller: _tgPassCtrl,
-              obscureText: true,
-              decoration: InputDecoration(labelText: l10n.t('tg_2fa_password')),
-              onSubmitted: (_) => _submitTgSignIn(),
+              key: const ValueKey('totp'),
+              controller: _totpCtrl,
+              autofocus: true,
+              enabled: !_busy,
+              keyboardType: TextInputType.visiblePassword,
+              autofillHints: const [AutofillHints.oneTimeCode],
+              textInputAction: TextInputAction.done,
+              decoration: InputDecoration(
+                labelText: l10n.t('totp_code'),
+                helperText: l10n.t('totp_hint'),
+                helperMaxLines: 3,
+                prefixIcon: const Icon(Icons.pin_outlined),
+              ),
+              onSubmitted: (_) => _canSubmitSso ? _submitSso() : null,
+            ),
+          ] else if (_useCookie) ...[
+            TextField(
+              key: const ValueKey('cookie'),
+              controller: _cookieCtrl,
+              enabled: !_busy,
+              autocorrect: false,
+              enableSuggestions: false,
+              textInputAction: TextInputAction.done,
+              decoration: InputDecoration(
+                labelText: l10n.t('session_cookie'),
+                helperText: l10n.t('session_cookie_hint'),
+                helperMaxLines: 3,
+                prefixIcon: const Icon(Icons.cookie_outlined),
+              ),
+              onSubmitted: (_) => _canSubmitSso ? _submitSso() : null,
+            ),
+          ] else ...[
+            TextField(
+              key: const ValueKey('email'),
+              controller: _emailCtrl,
+              enabled: !_busy,
+              keyboardType: TextInputType.emailAddress,
+              autocorrect: false,
+              textInputAction: TextInputAction.next,
+              autofillHints: const [
+                AutofillHints.email,
+                AutofillHints.username,
+              ],
+              decoration: InputDecoration(
+                labelText: l10n.t('email'),
+                prefixIcon: const Icon(Icons.alternate_email_rounded),
+              ),
+            ),
+            const SizedBox(height: Insets.md),
+            TextField(
+              key: const ValueKey('password'),
+              controller: _passwordCtrl,
+              enabled: !_busy,
+              obscureText: !_showPassword,
+              autocorrect: false,
+              enableSuggestions: false,
+              textInputAction: TextInputAction.done,
+              autofillHints: const [AutofillHints.password],
+              decoration: InputDecoration(
+                labelText: l10n.t('password'),
+                prefixIcon: const Icon(Icons.lock_outline_rounded),
+                suffixIcon: _passwordToggle(
+                  l10n,
+                  _showPassword,
+                  () => setState(() => _showPassword = !_showPassword),
+                ),
+              ),
+              onSubmitted: (_) => _canSubmitSso ? _submitSso() : null,
             ),
           ],
+          _errorBanner(theme),
+          const SizedBox(height: Insets.xl),
+          _submitButton(
+            label: _ssoNeeds2fa ? l10n.t('verify_2fa') : l10n.t('sign_in'),
+            enabled: _canSubmitSso,
+            onPressed: _submitSso,
+          ),
+          const SizedBox(height: Insets.sm),
+          if (_ssoNeeds2fa)
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => setState(() {
+                      _ssoNeeds2fa = false;
+                      _totpCtrl.clear();
+                      _error = null;
+                    }),
+              child: Text(l10n.t('back')),
+            )
+          else
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => setState(() {
+                      _useCookie = !_useCookie;
+                      _error = null;
+                    }),
+              child: Text(
+                _useCookie ? l10n.t('use_sso') : l10n.t('use_cookie'),
+                textAlign: TextAlign.center,
+              ),
+            ),
         ],
-        if (_error != null) ...[
-          const SizedBox(height: 12),
-          Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
-        ],
-        const SizedBox(height: 18),
-        FilledButton(
-          onPressed: _busy
-              ? null
-              : (_tgCodeSent ? _submitTgSignIn : _sendTgCode),
-          child: _busy
-              ? const SizedBox(
-                  height: 18,
-                  width: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : Text(
-                  _tgCodeSent
-                      ? l10n.t('sign_in_telegram')
-                      : l10n.t('send_login_code'),
+      ),
+    );
+  }
+
+  Widget _buildTelegramStep(ChatL10n l10n, ThemeData theme) {
+    return ListenableBuilder(
+      listenable: _fields,
+      builder: (context, _) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _header(
+            theme,
+            title: l10n.t('tg_connect_title'),
+            subtitle: l10n.t('tg_connect_subtitle'),
+          ),
+          if (!_tgCodeSent) ...[
+            TextField(
+              key: const ValueKey('phone'),
+              controller: _phoneCtrl,
+              enabled: !_busy,
+              keyboardType: TextInputType.phone,
+              textInputAction: TextInputAction.done,
+              autofillHints: const [AutofillHints.telephoneNumber],
+              decoration: InputDecoration(
+                labelText: l10n.t('phone_number'),
+                prefixIcon: const Icon(Icons.phone_outlined),
+              ),
+              onSubmitted: (_) => _canSubmitTg ? _sendTgCode() : null,
+            ),
+          ] else ...[
+            TextField(
+              key: const ValueKey('tg-code'),
+              controller: _tgCodeCtrl,
+              enabled: !_busy,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              autofillHints: const [AutofillHints.oneTimeCode],
+              textInputAction: _tgNeedsPassword
+                  ? TextInputAction.next
+                  : TextInputAction.done,
+              decoration: InputDecoration(
+                labelText: l10n.t('telegram_code'),
+                prefixIcon: const Icon(Icons.pin_outlined),
+              ),
+              onSubmitted: (_) =>
+                  !_tgNeedsPassword && _canSubmitTg ? _submitTgSignIn() : null,
+            ),
+            if (_tgNeedsPassword) ...[
+              const SizedBox(height: Insets.md),
+              TextField(
+                key: const ValueKey('tg-password'),
+                controller: _tgPassCtrl,
+                enabled: !_busy,
+                autofocus: true,
+                obscureText: !_showTgPassword,
+                autocorrect: false,
+                enableSuggestions: false,
+                textInputAction: TextInputAction.done,
+                autofillHints: const [AutofillHints.password],
+                decoration: InputDecoration(
+                  labelText: l10n.t('tg_2fa_password'),
+                  prefixIcon: const Icon(Icons.lock_outline_rounded),
+                  suffixIcon: _passwordToggle(
+                    l10n,
+                    _showTgPassword,
+                    () => setState(() => _showTgPassword = !_showTgPassword),
+                  ),
                 ),
-        ),
-        if (_tgCodeSent) ...[
-          const SizedBox(height: 6),
+                onSubmitted: (_) => _canSubmitTg ? _submitTgSignIn() : null,
+              ),
+            ],
+          ],
+          _errorBanner(theme),
+          const SizedBox(height: Insets.xl),
+          _submitButton(
+            label: _tgCodeSent
+                ? l10n.t('sign_in_telegram')
+                : l10n.t('send_login_code'),
+            enabled: _canSubmitTg,
+            onPressed: _tgCodeSent ? _submitTgSignIn : _sendTgCode,
+          ),
+          const SizedBox(height: Insets.sm),
+          if (_tgCodeSent)
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => setState(() {
+                      _tgCodeSent = false;
+                      _tgNeedsPassword = false;
+                      _tgCodeCtrl.clear();
+                      _error = null;
+                    }),
+              child: Text(l10n.t('change_phone')),
+            ),
           TextButton(
-            onPressed: _busy
-                ? null
-                : () => setState(() {
-                    _tgCodeSent = false;
-                    _tgNeedsPassword = false;
-                    _error = null;
-                  }),
-            child: Text(l10n.t('change_phone')),
+            onPressed: _busy ? null : _signOutSso,
+            child: Text(l10n.t('sign_out_sso')),
           ),
         ],
-        TextButton(
-          onPressed: _busy ? null : _signOutSso,
-          child: Text(l10n.t('sign_out_sso')),
-        ),
-      ],
+      ),
     );
   }
 }
