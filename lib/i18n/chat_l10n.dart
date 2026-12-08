@@ -251,6 +251,32 @@ class ChatL10n {
     'bot': 'Bot',
     'notif_channel_name': 'Messages',
     'notif_channel_desc': 'Incoming Telegram and WhatsApp bridge messages',
+    'play': 'Play',
+    'pause': 'Pause',
+    'undo': 'Undo',
+    'clear_search': 'Clear search',
+    'show_password': 'Show password',
+    'hide_password': 'Hide password',
+    'telegram_logout_confirm': 'Disconnect Telegram on this device? You can sign in again at any time.',
+    'disconnect': 'Disconnect',
+    'noemt_account': 'noemt account',
+    'chat_archived': 'Conversation archived',
+    'chat_unarchived': 'Conversation moved back to the inbox',
+    'chat_pinned': 'Conversation pinned',
+    'chat_unpinned': 'Conversation unpinned',
+    'marked_read': 'Marked as read',
+    'no_chats_hint': 'Try a different filter or search term.',
+    'no_chats_yet_hint': 'New conversations appear here as soon as messages arrive.',
+    'archived_empty': 'No archived conversations.',
+    'startup_failed': 'Could not start noemt Chat',
+    'no_search_matches_hint': 'Try other words.',
+    'remove_attachment': 'Remove',
+    'scroll_to_message': 'Show message',
+    'stop_recording': 'Stop',
+    'message_actions': 'Message actions',
+    'go_back': 'Back',
+    'copy_id': 'Copy ID',
+    'loading': 'Loading…',
   };
 
   static const Map<String, String> deStrings = {
@@ -491,6 +517,32 @@ class ChatL10n {
     'notif_channel_name': 'Nachrichten',
     'notif_channel_desc':
         'Eingehende Telegram- und WhatsApp-Bridge-Nachrichten',
+    'play': 'Abspielen',
+    'pause': 'Pausieren',
+    'undo': 'Rückgängig',
+    'clear_search': 'Suche löschen',
+    'show_password': 'Passwort anzeigen',
+    'hide_password': 'Passwort verbergen',
+    'telegram_logout_confirm': 'Telegram auf diesem Gerät trennen? Du kannst dich jederzeit wieder anmelden.',
+    'disconnect': 'Trennen',
+    'noemt_account': 'noemt-Konto',
+    'chat_archived': 'Unterhaltung archiviert',
+    'chat_unarchived': 'Unterhaltung zurück in den Posteingang verschoben',
+    'chat_pinned': 'Unterhaltung angepinnt',
+    'chat_unpinned': 'Unterhaltung losgelöst',
+    'marked_read': 'Als gelesen markiert',
+    'no_chats_hint': 'Probiere einen anderen Filter oder Suchbegriff.',
+    'no_chats_yet_hint': 'Neue Unterhaltungen erscheinen hier, sobald Nachrichten eintreffen.',
+    'archived_empty': 'Keine archivierten Unterhaltungen.',
+    'startup_failed': 'noemt Chat konnte nicht starten',
+    'no_search_matches_hint': 'Probiere andere Wörter.',
+    'remove_attachment': 'Entfernen',
+    'scroll_to_message': 'Nachricht anzeigen',
+    'stop_recording': 'Stopp',
+    'message_actions': 'Nachrichtenaktionen',
+    'go_back': 'Zurück',
+    'copy_id': 'ID kopieren',
+    'loading': 'Wird geladen …',
   };
 
   String t(String key) {
@@ -563,4 +615,43 @@ class ChatL10n {
     final m = dt.month.toString().padLeft(2, '0');
     return isGerman ? '$d.$m.' : '$m/$d';
   }
+
+  static const _weekdaysEn = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  static const _weekdaysDe = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+
+  /// Compact relative timestamp for the chat list: `14:05` today, `Yesterday`,
+  /// a weekday within the last week, a short date this year, otherwise a full date.
+  String relativeListTime(DateTime dt, {DateTime? now}) {
+    final ref = now ?? DateTime.now();
+    final today = DateTime(ref.year, ref.month, ref.day);
+    final day = DateTime(dt.year, dt.month, dt.day);
+    final diffDays = today.difference(day).inHours ~/ 24;
+    if (diffDays <= 0) return time(dt);
+    if (diffDays == 1) return t('yesterday');
+    if (diffDays < 7) {
+      return (isGerman ? _weekdaysDe : _weekdaysEn)[dt.weekday - 1];
+    }
+    if (dt.year == ref.year) return shortDate(dt);
+    return date(dt);
+  }
+
+  /// Day separator label in a conversation: `Today`, `Yesterday` or a full date.
+  String dayLabel(DateTime dt, {DateTime? now}) {
+    final ref = now ?? DateTime.now();
+    final today = DateTime(ref.year, ref.month, ref.day);
+    final day = DateTime(dt.year, dt.month, dt.day);
+    final diffDays = today.difference(day).inHours ~/ 24;
+    if (diffDays == 0) return t('today');
+    if (diffDays == 1) return t('yesterday');
+    return date(dt);
+  }
+
+  /// `m:ss` duration for voice messages and the recorder.
+  static String duration(Duration d) {
+    final s = d.inSeconds < 0 ? 0 : d.inSeconds;
+    return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+  }
+
+  /// Unread counter text, capped so badges stay small.
+  static String unreadLabel(int count) => count > 99 ? '99+' : '$count';
 }

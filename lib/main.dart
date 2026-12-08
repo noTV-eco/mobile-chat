@@ -1,8 +1,10 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'i18n/chat_errors.dart';
-
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api/chat_api.dart';
 import 'auth/chat_auth.dart';
@@ -13,9 +15,13 @@ import 'services/chat_notifications.dart';
 import 'theme.dart';
 import 'ui/chat_home_screen.dart';
 import 'ui/login_screen.dart';
+import 'ui/widgets/brand_logo.dart';
+import 'ui/widgets/state_views.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Draw behind the status and navigation bars; screens use SafeArea.
+  unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
   await ChatNotifications.instance.init();
   runApp(const NoemtChatApp());
 }
@@ -134,54 +140,108 @@ class _NoemtChatAppState extends State<NoemtChatApp> {
         _session!.ssoAuthenticated &&
         _session!.tgAuthorized;
 
+    final Widget home;
+    final String stage;
+    if (_checking) {
+      stage = 'splash';
+      home = _SplashScreen(label: l10n.t('loading'));
+    } else if (_startupError != null) {
+      stage = 'error';
+      home = Scaffold(
+        body: SafeArea(
+          child: StateMessage(
+            icon: Icons.cloud_off_rounded,
+            title: l10n.t('startup_failed'),
+            message: describeError(_startupError!, l10n),
+            actionLabel: l10n.t('retry'),
+            onAction: _bootstrap,
+            isError: true,
+          ),
+        ),
+      );
+    } else if (!ready) {
+      stage = 'login';
+      home = ChatLoginScreen(
+        auth: _auth,
+        l10n: l10n,
+        initialSession: _session,
+        onAuthenticated: (s) => setState(() => _session = s),
+      );
+    } else {
+      stage = 'home';
+      home = ChatHomeScreen(
+        api: _api,
+        auth: _auth,
+        e2ee: _e2ee,
+        session: _session!,
+        l10n: l10n,
+        themeMode: _themeMode,
+        languageOverride: _languageOverride,
+        onThemeModeChanged: _setThemeMode,
+        onLanguageChanged: _setLanguageOverride,
+        onSessionChanged: (s) => setState(() => _session = s),
+        enableLiveSocket: widget.enableLiveSocket,
+      );
+    }
+
     return MaterialApp(
       title: l10n.t('app_title'),
+      debugShowCheckedModeBanner: false,
       locale: l10n.locale,
       supportedLocales: const [Locale('en'), Locale('de')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: NoemtChatTheme.light(),
       darkTheme: NoemtChatTheme.dark(),
       themeMode: _themeMode,
-      home: _checking
-          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-          : _startupError != null
-          ? Scaffold(
-              body: Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(describeError(_startupError!, l10n)),
-                      TextButton(
-                        onPressed: _bootstrap,
-                        child: Text(l10n.t('retry')),
-                      ),
-                    ],
-                  ),
-                ),
+      builder: (context, child) {
+        final brightness = switch (_themeMode) {
+          ThemeMode.light => Brightness.light,
+          ThemeMode.dark => Brightness.dark,
+          ThemeMode.system => MediaQuery.platformBrightnessOf(context),
+        };
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: NoemtChatTheme.overlayStyle(brightness),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
+      home: AnimatedSwitcher(
+        duration: Motion.slow,
+        switchInCurve: Motion.curve,
+        switchOutCurve: Curves.easeIn,
+        child: KeyedSubtree(key: ValueKey(stage), child: home),
+      ),
+    );
+  }
+}
+
+/// Shown while the stored session is checked. Matches the native launch screen
+/// (same background, centered logo) so start-up feels like one continuous step.
+class _SplashScreen extends StatelessWidget {
+  const _SplashScreen({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: Semantics(
+          label: label,
+          liveRegion: true,
+          child: const Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              BrandLogo(size: 96),
+              SizedBox(height: Insets.xl),
+              SizedBox(
+                width: 28,
+                height: 28,
+                child: CircularProgressIndicator(strokeWidth: 2.5),
               ),
-            )
-          : (!ready
-                ? ChatLoginScreen(
-                    auth: _auth,
-                    l10n: l10n,
-                    initialSession: _session,
-                    onAuthenticated: (s) => setState(() => _session = s),
-                  )
-                : ChatHomeScreen(
-                    api: _api,
-                    auth: _auth,
-                    e2ee: _e2ee,
-                    session: _session!,
-                    l10n: l10n,
-                    themeMode: _themeMode,
-                    languageOverride: _languageOverride,
-                    onThemeModeChanged: _setThemeMode,
-                    onLanguageChanged: _setLanguageOverride,
-                    onSessionChanged: (s) => setState(() => _session = s),
-                    enableLiveSocket: widget.enableLiveSocket,
-                  )),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
