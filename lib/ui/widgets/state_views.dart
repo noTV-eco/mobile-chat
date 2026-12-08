@@ -267,3 +267,46 @@ class MessageListSkeleton extends StatelessWidget {
     );
   }
 }
+
+/// Confirmation dialog for destructive or hard-to-undo actions.
+/// Returns true only when the user explicitly confirms.
+Future<bool> confirmAction(
+  BuildContext context, {
+  required String title,
+  String? message,
+  required String confirmLabel,
+  required String cancelLabel,
+  bool destructive = false,
+  IconData? icon,
+}) async {
+  final result = await showDialog<bool>(
+    context: context,
+    builder: (ctx) {
+      final scheme = Theme.of(ctx).colorScheme;
+      return AlertDialog(
+        icon: icon != null
+            ? Icon(icon, color: destructive ? scheme.error : scheme.primary)
+            : null,
+        title: Text(title),
+        content: message != null ? Text(message) : null,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(cancelLabel),
+          ),
+          FilledButton(
+            style: destructive
+                ? FilledButton.styleFrom(
+                    backgroundColor: scheme.error,
+                    foregroundColor: scheme.onError,
+                  )
+                : null,
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(confirmLabel),
+          ),
+        ],
+      );
+    },
+  );
+  return result ?? false;
+}

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/chat_api.dart';
@@ -14,7 +15,9 @@ import '../theme.dart';
 import 'conversation_pane.dart';
 import 'room_info_panel.dart';
 import 'settings_sheet.dart';
+import 'widgets/brand_logo.dart';
 import 'widgets/chat_avatar.dart';
+import 'widgets/state_views.dart';
 
 class ChatHomeScreen extends StatefulWidget {
   const ChatHomeScreen({
@@ -189,8 +192,10 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _loadingChats = false);
-        _chatsError = describeError(e, widget.l10n);
+        setState(() {
+          _loadingChats = false;
+          _chatsError = describeError(e, widget.l10n);
+        });
       }
     }
   }
@@ -547,12 +552,13 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
         chat.key,
         (c) => c.copyWith(pinned: next, clearPinOrder: !next),
       );
+      _showSnack(widget.l10n.t(next ? 'chat_pinned' : 'chat_unpinned'));
     } catch (e) {
       _showSnack(describeError(e, widget.l10n));
     }
   }
 
-  Future<void> _toggleArchive(ChatDialog chat) async {
+  Future<void> _toggleArchive(ChatDialog chat, {bool offerUndo = true}) async {
     final next = !chat.archived;
     try {
       await widget.api.setArchived(
@@ -560,7 +566,32 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
         threadId: chat.threadId,
         archived: next,
       );
+      if (offerUndo) {
+        _showSnack(
+          widget.l10n.t(next ? 'chat_archived' : 'chat_unarchived'),
+          actionLabel: widget.l10n.t('undo'),
+          onAction: () =>
+              _toggleArchive(chat.copyWith(archived: next), offerUndo: false),
+        );
+      }
       await _refreshChats();
+    } catch (e) {
+      _showSnack(describeError(e, widget.l10n));
+    }
+  }
+
+  Future<void> _markRead(ChatDialog chat) async {
+    try {
+      await widget.api.markRead(
+        chat.chatId,
+        threadId: chat.threadId,
+        waJid: chat.waJid,
+      );
+      _updateChatByKey(
+        chat.key,
+        (c) => c.copyWith(unreadCount: 0, unreadMark: false),
+      );
+      _showSnack(widget.l10n.t('marked_read'));
     } catch (e) {
       _showSnack(describeError(e, widget.l10n));
     }
@@ -577,6 +608,9 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
           controller: ctrl,
           decoration: InputDecoration(hintText: l10n.t('rename_hint')),
           autofocus: true,
+          textCapitalization: TextCapitalization.sentences,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (value) => Navigator.of(ctx).pop(value),
         ),
         actions: [
           TextButton(
@@ -627,6 +661,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.t('e2ee_title')),
+        scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -639,10 +674,16 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
             TextField(
               controller: ctrl,
               obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              textInputAction: TextInputAction.done,
               decoration: InputDecoration(
-                labelText: l10n.t('e2ee_passphrase_hint'),
+                labelText: l10n.t('e2ee_passphrase'),
+                helperText: l10n.t('e2ee_passphrase_hint'),
+                prefixIcon: const Icon(Icons.key_rounded),
               ),
               autofocus: true,
+              onSubmitted: (value) => Navigator.of(ctx).pop(value.trim()),
             ),
           ],
         ),
@@ -669,7 +710,18 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
       ),
     );
     ctrl.dispose();
-    if (pass == null || pass.isEmpty) return;
+    if (pass == null || pass.isEmpty || !mounted) return;
+    if (pass == '__disable__') {
+      final confirmed = await confirmAction(
+        context,
+        title: l10n.t('e2ee_turn_off'),
+        message: l10n.t('e2ee_turn_off_confirm'),
+        confirmLabel: l10n.t('e2ee_turn_off'),
+        cancelLabel: l10n.t('cancel'),
+        destructive: true,
+      );
+      if (!confirmed) return;
+    }
     try {
       if (pass == '__disable__') {
         await widget.api.disableE2ee(chat.chatId, threadId: threadId);
@@ -749,10 +801,22 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
     );
   }
 
-  void _showSnack(String message) {
+  void _showSnack(
+    String message, {
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          action: actionLabel != null && onAction != null
+              ? SnackBarAction(label: actionLabel, onPressed: onAction)
+              : null,
+        ),
+      );
   }
 
   void _openRoomInfoModal(ChatDialog chat) {
@@ -785,11 +849,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
       onTogglePin: () => _togglePin(chat),
       onToggleArchive: () => _toggleArchive(chat),
       onRename: () => _renameChatDialog(chat),
-      onMarkRead: () => widget.api.markRead(
-        chat.chatId,
-        threadId: chat.threadId,
-        waJid: chat.waJid,
-      ),
+      onMarkRead: () => _markRead(chat),
       onConfigureE2ee: () => _configureE2ee(chat),
       onLockE2ee: () {
         widget.e2ee.lockChatInMemory(chat.key);
@@ -812,30 +872,49 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
     final isWideTablet = width >= 1200;
 
     if (!isTablet) {
-      // Phone: single-pane navigation
-      if (_activeChat != null) {
-        return PopScope(
-          canPop: false,
-          onPopInvokedWithResult: (didPop, result) {
-            if (!didPop) {
-              setState(() {
-                _activeChat = null;
-                _infoOpen = false;
-              });
-            }
-          },
-          child: Scaffold(
-            body: SafeArea(
-              child: _buildConversationPane(
-                _activeChat!,
-                showBackButton: true,
-                isWideTablet: false,
-              ),
+      // Phone: single-pane navigation. System back closes the conversation first.
+      final active = _activeChat;
+      return PopScope(
+        canPop: active == null,
+        onPopInvokedWithResult: (didPop, result) {
+          if (!didPop) _closeConversation();
+        },
+        child: Scaffold(
+          body: SafeArea(
+            child: AnimatedSwitcher(
+              duration: Motion.medium,
+              switchInCurve: Motion.curve,
+              switchOutCurve: Curves.easeIn,
+              transitionBuilder: (child, animation) {
+                final isConversation =
+                    child.key is ValueKey<String> &&
+                    (child.key! as ValueKey<String>).value != 'list';
+                final offset = Tween<Offset>(
+                  begin: Offset(isConversation ? 0.12 : -0.06, 0),
+                  end: Offset.zero,
+                ).animate(animation);
+                return FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(position: offset, child: child),
+                );
+              },
+              child: active != null
+                  ? KeyedSubtree(
+                      key: ValueKey('chat:${active.key}'),
+                      child: _buildConversationPane(
+                        active,
+                        showBackButton: true,
+                        isWideTablet: false,
+                      ),
+                    )
+                  : KeyedSubtree(
+                      key: const ValueKey('list'),
+                      child: _buildSidebar(isTablet: false),
+                    ),
             ),
           ),
-        );
-      }
-      return Scaffold(body: SafeArea(child: _buildSidebar(isTablet: false)));
+        ),
+      );
     }
 
     // Tablet / Desktop: persistent chat list sidebar + active conversation + optional collapsible right drawer
@@ -873,32 +952,19 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
     );
   }
 
+  void _closeConversation() {
+    setState(() {
+      _activeChat = null;
+      _infoOpen = false;
+    });
+  }
+
   Widget _buildEmptySelection(BuildContext context) {
-    final theme = Theme.of(context);
     final l10n = widget.l10n;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.forum_outlined, size: 52, color: theme.hintColor),
-            const SizedBox(height: 14),
-            Text(
-              l10n.t('select_conversation'),
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              l10n.t('select_conversation_hint'),
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodyMedium,
-            ),
-          ],
-        ),
-      ),
+    return StateMessage(
+      icon: Icons.forum_outlined,
+      title: l10n.t('select_conversation'),
+      message: l10n.t('select_conversation_hint'),
     );
   }
 
@@ -926,10 +992,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
       showBackButton: showBackButton,
       infoOpen: _infoOpen,
       activeTopicId: _activeTopicId,
-      onBack: () => setState(() {
-        _activeChat = null;
-        _infoOpen = false;
-      }),
+      onBack: _closeConversation,
       onToggleInfo: () {
         if (isWideTablet) {
           setState(() => _infoOpen = !_infoOpen);
@@ -984,7 +1047,10 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
   Widget _buildSidebar({required bool isTablet}) {
     final l10n = widget.l10n;
     final theme = Theme.of(context);
+    final chatColors = ChatColors.of(context);
     final items = _filteredChats;
+    // Chip row grows with the system text size so labels never clip.
+    final chipRowHeight = 28 + MediaQuery.textScalerOf(context).scale(20);
 
     final filters = [
       (ChatFilter.all, l10n.t('filter_all')),
@@ -995,232 +1061,402 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
       (ChatFilter.archived, l10n.t('filter_archived')),
     ];
 
-    return Column(
-      children: [
-        // Top header
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 10, 8, 6),
-          child: Row(
-            children: [
-              Icon(
-                Icons.forum_rounded,
-                color: theme.colorScheme.primary,
-                size: 22,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  l10n.t('app_title'),
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
+    final Widget body;
+    final String bodyKey;
+    if (_loadingChats && items.isEmpty) {
+      bodyKey = 'loading';
+      body = ChatListSkeleton(semanticLabel: l10n.t('loading'));
+    } else if (_chatsError != null && items.isEmpty) {
+      bodyKey = 'error';
+      body = RefreshIndicator(
+        onRefresh: _refreshChats,
+        child: StateMessage(
+          icon: Icons.cloud_off_rounded,
+          title: l10n.t('chats_load_failed'),
+          message: _chatsError,
+          actionLabel: l10n.t('retry'),
+          onAction: _refreshChats,
+          isError: true,
+        ),
+      );
+    } else if (items.isEmpty) {
+      bodyKey = 'empty';
+      final searching = _searchQuery.trim().isNotEmpty;
+      final filtered = searching || _filter != ChatFilter.all;
+      body = RefreshIndicator(
+        onRefresh: _refreshChats,
+        child: StateMessage(
+          icon: searching
+              ? Icons.search_off_rounded
+              : (_filter == ChatFilter.archived
+                    ? Icons.archive_outlined
+                    : Icons.forum_outlined),
+          title: _filter == ChatFilter.archived && !searching
+              ? l10n.t('archived_empty')
+              : l10n.t(filtered ? 'no_chats' : 'no_chats_yet'),
+          message: l10n.t(filtered ? 'no_chats_hint' : 'no_chats_yet_hint'),
+          actionLabel: searching
+              ? l10n.t('clear_search')
+              : (_filter != ChatFilter.all
+                    ? l10n.t('filter_all')
+                    : l10n.t('refresh')),
+          actionIcon: searching
+              ? Icons.clear_rounded
+              : (_filter != ChatFilter.all
+                    ? Icons.filter_alt_off_outlined
+                    : Icons.refresh_rounded),
+          onAction: searching
+              ? _clearSearch
+              : (_filter != ChatFilter.all
+                    ? () => _setFilter(ChatFilter.all)
+                    : _refreshChats),
+        ),
+      );
+    } else {
+      bodyKey = 'list';
+      body = RefreshIndicator(
+        onRefresh: _refreshChats,
+        child: Scrollbar(
+          child: ListView.builder(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.symmetric(vertical: Insets.xs),
+            itemCount: items.length,
+            itemBuilder: (_, i) => KeyedSubtree(
+              key: ValueKey(items[i].key),
+              child: _buildChatTile(items[i], isTablet),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Material(
+      color: theme.colorScheme.surface,
+      child: Column(
+        children: [
+          // Top header
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Insets.lg,
+              Insets.sm,
+              Insets.xs,
+              Insets.xs,
+            ),
+            child: Row(
+              children: [
+                const BrandLogo(size: 28),
+                const SizedBox(width: Insets.sm),
+                Expanded(
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      l10n.t('app_title'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleLarge,
+                    ),
                   ),
                 ),
-              ),
-              IconButton(
-                tooltip: l10n.t('refresh'),
-                icon: const Icon(Icons.refresh),
-                onPressed: _refreshChats,
-              ),
-              IconButton(
-                tooltip: l10n.t('settings'),
-                icon: const Icon(Icons.tune_rounded),
-                onPressed: _openSettings,
-              ),
-            ],
-          ),
-        ),
-        if (_wsState == WsConnectionState.reconnecting)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-            color: NoemtChatTheme.e2eeGold.withValues(alpha: 0.2),
-            child: Text(
-              l10n.t('reconnecting'),
-              style: theme.textTheme.labelSmall,
-              textAlign: TextAlign.center,
-            ),
-          ),
-        // Search box
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-          child: TextField(
-            controller: _searchCtrl,
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: l10n.t('search_chats'),
-              prefixIcon: const Icon(Icons.search, size: 18),
-              suffixIcon: _searchQuery.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.clear, size: 16),
-                      onPressed: () {
-                        _searchCtrl.clear();
-                        setState(() => _searchQuery = '');
-                      },
-                    )
-                  : null,
-            ),
-            onChanged: (v) => setState(() => _searchQuery = v),
-          ),
-        ),
-        // Filter chips
-        SizedBox(
-          height: 40,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            itemCount: filters.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 6),
-            itemBuilder: (_, i) {
-              final (filter, label) = filters[i];
-              return ChoiceChip(
-                label: Text(label),
-                visualDensity: VisualDensity.compact,
-                selected: _filter == filter,
-                onSelected: (_) {
-                  final switchedArchive =
-                      (_filter == ChatFilter.archived) !=
-                      (filter == ChatFilter.archived);
-                  setState(() => _filter = filter);
-                  if (switchedArchive) _refreshChats();
-                },
-              );
-            },
-          ),
-        ),
-        const SizedBox(height: 6),
-        const Divider(height: 1),
-        if (_chatsError != null)
-          ListTile(
-            title: Text(_chatsError!),
-            trailing: TextButton(
-              onPressed: _refreshChats,
-              child: Text(l10n.t('retry')),
-            ),
-          ),
-        // Chat list
-        Expanded(
-          child: _loadingChats && items.isEmpty
-              ? const Center(child: CircularProgressIndicator())
-              : items.isEmpty
-              ? Center(
-                  child: Text(
-                    l10n.t('no_chats'),
-                    style: theme.textTheme.bodySmall,
-                  ),
-                )
-              : RefreshIndicator(
-                  onRefresh: _refreshChats,
-                  child: ListView.separated(
-                    itemCount: items.length,
-                    separatorBuilder: (_, _) =>
-                        const Divider(height: 1, indent: 70),
-                    itemBuilder: (_, i) => _buildChatTile(items[i], isTablet),
-                  ),
+                IconButton(
+                  tooltip: l10n.t('refresh'),
+                  icon: const Icon(Icons.refresh_rounded),
+                  onPressed: _loadingChats ? null : _refreshChats,
                 ),
-        ),
-      ],
+                IconButton(
+                  tooltip: l10n.t('settings'),
+                  icon: const Icon(Icons.tune_rounded),
+                  onPressed: _openSettings,
+                ),
+              ],
+            ),
+          ),
+          AnimatedSize(
+            duration: Motion.medium,
+            curve: Motion.curve,
+            child: _wsState == WsConnectionState.reconnecting
+                ? Semantics(
+                    liveRegion: true,
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: Insets.md,
+                        vertical: Insets.sm,
+                      ),
+                      color: chatColors.warningContainer,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.6,
+                              color: chatColors.warning,
+                            ),
+                          ),
+                          const SizedBox(width: Insets.sm),
+                          Flexible(
+                            child: Text(
+                              l10n.t('reconnecting'),
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: theme.colorScheme.onSurface,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
+          // Search box
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Insets.md,
+              Insets.sm,
+              Insets.md,
+              Insets.sm,
+            ),
+            child: TextField(
+              controller: _searchCtrl,
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: l10n.t('search_chats'),
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                suffixIcon: _searchQuery.isNotEmpty
+                    ? IconButton(
+                        tooltip: l10n.t('clear_search'),
+                        icon: const Icon(Icons.clear_rounded, size: 18),
+                        onPressed: _clearSearch,
+                      )
+                    : null,
+              ),
+              onChanged: (v) => setState(() => _searchQuery = v),
+              onTapOutside: (_) => FocusScope.of(context).unfocus(),
+            ),
+          ),
+          // Filter chips
+          SizedBox(
+            height: chipRowHeight,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: Insets.md),
+              itemCount: filters.length,
+              separatorBuilder: (_, _) => const SizedBox(width: Insets.sm),
+              itemBuilder: (_, i) {
+                final (filter, label) = filters[i];
+                return Center(
+                  child: ChoiceChip(
+                    label: Text(label),
+                    selected: _filter == filter,
+                    onSelected: (_) => _setFilter(filter),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: Insets.xs),
+          const Divider(height: 1),
+          AnimatedSize(
+            duration: Motion.medium,
+            curve: Motion.curve,
+            child: _chatsError != null && items.isNotEmpty
+                ? MaterialBanner(
+                    padding: const EdgeInsets.fromLTRB(
+                      Insets.lg,
+                      Insets.sm,
+                      Insets.sm,
+                      0,
+                    ),
+                    leading: Icon(
+                      Icons.cloud_off_rounded,
+                      color: theme.colorScheme.error,
+                    ),
+                    content: Text(_chatsError!),
+                    actions: [
+                      TextButton(
+                        onPressed: _refreshChats,
+                        child: Text(l10n.t('retry')),
+                      ),
+                    ],
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
+          // Chat list
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: Motion.medium,
+              child: KeyedSubtree(key: ValueKey(bodyKey), child: body),
+            ),
+          ),
+        ],
+      ),
     );
+  }
+
+  void _clearSearch() {
+    _searchCtrl.clear();
+    setState(() => _searchQuery = '');
+  }
+
+  void _setFilter(ChatFilter filter) {
+    if (_filter == filter) return;
+    HapticFeedback.selectionClick();
+    final switchedArchive =
+        (_filter == ChatFilter.archived) != (filter == ChatFilter.archived);
+    setState(() => _filter = filter);
+    if (switchedArchive) _refreshChats();
   }
 
   Widget _buildChatTile(ChatDialog chat, bool isTablet) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final chatColors = ChatColors.of(context);
     final l10n = widget.l10n;
     final selected = isTablet && _activeChat?.key == chat.key;
     final typing = _typingByChat[chat.key];
     final hasUnread = chat.unreadCount > 0 || chat.unreadMark;
     final isLockedPreview = ChatE2eeService.isEncryptedText(chat.lastMessage);
+    final preview = typing != null
+        ? '$typing ${l10n.t('is_typing')}'
+        : (isLockedPreview
+              ? '🔒 ${l10n.t('e2ee_locked')}'
+              : l10n.serverText(chat.lastMessage));
 
-    return ListTile(
-      selected: selected,
-      selectedTileColor: theme.colorScheme.primary.withValues(alpha: 0.12),
-      leading: ChatAvatar(
-        title: chat.title,
-        seed: chat.key,
-        imageUrl: chat.avatarUrl(),
-        headers: widget.auth.authHeaders(),
-        radius: 22,
-        kind: chat.kind,
-        showBadge: true,
-      ),
-      title: Row(
-        children: [
-          if (chat.pinned)
-            const Padding(
-              padding: EdgeInsets.only(right: 4),
-              child: Icon(Icons.push_pin, size: 13),
-            ),
-          if (widget.e2ee.isUnlocked(chat.key))
-            const Padding(
-              padding: EdgeInsets.only(right: 4),
-              child: Icon(
-                Icons.lock_open,
-                size: 13,
-                color: NoemtChatTheme.e2eeUnlocked,
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Insets.xs),
+      child: ListTile(
+        selected: selected,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Radii.md),
+        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: Insets.md),
+        leading: ChatAvatar(
+          title: chat.title,
+          seed: chat.key,
+          imageUrl: chat.avatarUrl(),
+          headers: widget.auth.authHeaders(),
+          radius: 24,
+          kind: chat.kind,
+          showBadge: true,
+        ),
+        title: Row(
+          children: [
+            if (chat.pinned)
+              Padding(
+                padding: const EdgeInsets.only(right: Insets.xs),
+                child: Icon(
+                  Icons.push_pin_rounded,
+                  size: 14,
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
-            ),
-          Expanded(
-            child: Text(
-              chat.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontWeight: hasUnread ? FontWeight.w700 : FontWeight.w600,
+            if (widget.e2ee.isUnlocked(chat.key))
+              Padding(
+                padding: const EdgeInsets.only(right: Insets.xs),
+                child: Icon(
+                  Icons.lock_open_rounded,
+                  size: 14,
+                  color: chatColors.success,
+                ),
               ),
-            ),
-          ),
-          if (chat.date > 0)
-            Text(_shortDate(chat.date), style: theme.textTheme.labelSmall),
-        ],
-      ),
-      subtitle: Row(
-        children: [
-          Expanded(
-            child: Text(
-              typing != null
-                  ? '$typing ${l10n.t('is_typing')}'
-                  : (isLockedPreview
-                        ? '🔒 ${l10n.t('e2ee_locked')}'
-                        : chat.lastMessage),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: typing != null
-                  ? TextStyle(
-                      color: theme.colorScheme.primary,
-                      fontWeight: FontWeight.w500,
-                    )
-                  : null,
-            ),
-          ),
-          if (chat.hasActiveCall)
-            const Padding(
-              padding: EdgeInsets.only(left: 4),
-              child: Icon(
-                Icons.spatial_audio_off,
-                size: 14,
-                color: NoemtChatTheme.e2eeUnlocked,
-              ),
-            ),
-          if (chat.unreadCount > 0)
-            Padding(
-              padding: const EdgeInsets.only(left: 6),
-              child: Badge(label: Text('${chat.unreadCount}')),
-            )
-          else if (chat.unreadMark)
-            Padding(
-              padding: const EdgeInsets.only(left: 6),
-              child: Container(
-                width: 9,
-                height: 9,
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.primary,
-                  shape: BoxShape.circle,
+            Expanded(
+              child: Text(
+                chat.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: hasUnread ? FontWeight.w700 : FontWeight.w600,
+                  color: scheme.onSurface,
                 ),
               ),
             ),
-        ],
+            if (chat.date > 0)
+              Padding(
+                padding: const EdgeInsets.only(left: Insets.sm),
+                child: Text(
+                  l10n.relativeListTime(
+                    DateTime.fromMillisecondsSinceEpoch(chat.date * 1000),
+                  ),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: hasUnread ? scheme.primary : scheme.onSurfaceVariant,
+                    fontWeight: hasUnread ? FontWeight.w700 : null,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: Insets.xxs),
+          child: Row(
+            children: [
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: Motion.fast,
+                  layoutBuilder: (current, previous) => Stack(
+                    alignment: Alignment.centerLeft,
+                    children: [...previous, ?current],
+                  ),
+                  child: Text(
+                    preview,
+                    key: ValueKey(typing != null),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: typing != null
+                          ? scheme.primary
+                          : (hasUnread
+                                ? scheme.onSurface
+                                : scheme.onSurfaceVariant),
+                      fontWeight: typing != null ? FontWeight.w500 : null,
+                    ),
+                  ),
+                ),
+              ),
+              if (chat.hasActiveCall)
+                Padding(
+                  padding: const EdgeInsets.only(left: Insets.xs),
+                  child: Icon(
+                    Icons.spatial_audio_off_rounded,
+                    size: 16,
+                    color: chatColors.success,
+                  ),
+                ),
+              if (chat.unreadCount > 0)
+                Padding(
+                  padding: const EdgeInsets.only(left: Insets.sm),
+                  child: Badge(
+                    label: Text(ChatL10n.unreadLabel(chat.unreadCount)),
+                    largeSize: 20,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                  ),
+                )
+              else if (chat.unreadMark)
+                Padding(
+                  padding: const EdgeInsets.only(left: Insets.sm),
+                  child: Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      color: scheme.primary,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        onTap: () {
+          if (_activeChat?.key == chat.key && _activeTopicId == 0) return;
+          _selectChat(chat);
+        },
+        onLongPress: () {
+          HapticFeedback.mediumImpact();
+          _showChatMenu(chat);
+        },
       ),
-      onTap: () => _selectChat(chat),
-      onLongPress: () => _showChatMenu(chat),
     );
   }
 
@@ -1228,72 +1464,83 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
     final l10n = widget.l10n;
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Icon(
-                chat.pinned ? Icons.push_pin : Icons.push_pin_outlined,
-              ),
-              title: Text(chat.pinned ? l10n.t('unpin') : l10n.t('pin')),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                _togglePin(chat);
-              },
-            ),
-            ListTile(
-              leading: Icon(
-                chat.archived ? Icons.unarchive : Icons.archive_outlined,
-              ),
-              title: Text(
-                chat.archived ? l10n.t('unarchive') : l10n.t('archive'),
-              ),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                _toggleArchive(chat);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.edit_outlined),
-              title: Text(l10n.t('rename')),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                _renameChatDialog(chat);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.done_all),
-              title: Text(l10n.t('mark_read')),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                widget.api
-                    .markRead(
-                      chat.chatId,
-                      threadId: chat.threadId,
-                      waJid: chat.waJid,
-                    )
-                    .then(
-                      (_) => _updateChatByKey(
-                        chat.key,
-                        (c) => c.copyWith(unreadCount: 0, unreadMark: false),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  Insets.lg,
+                  0,
+                  Insets.lg,
+                  Insets.sm,
+                ),
+                child: Row(
+                  children: [
+                    ChatAvatar(
+                      title: chat.title,
+                      seed: chat.key,
+                      imageUrl: chat.avatarUrl(),
+                      headers: widget.auth.authHeaders(),
+                      radius: 20,
+                    ),
+                    const SizedBox(width: Insets.md),
+                    Expanded(
+                      child: Text(
+                        chat.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(ctx).textTheme.titleMedium,
                       ),
-                    )
-                    .catchError((_) {});
-              },
-            ),
-          ],
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(),
+              ListTile(
+                leading: Icon(
+                  chat.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                ),
+                title: Text(chat.pinned ? l10n.t('unpin') : l10n.t('pin')),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _togglePin(chat);
+                },
+              ),
+              ListTile(
+                leading: Icon(
+                  chat.archived ? Icons.unarchive : Icons.archive_outlined,
+                ),
+                title: Text(
+                  chat.archived ? l10n.t('unarchive') : l10n.t('archive'),
+                ),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _toggleArchive(chat);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.edit_outlined),
+                title: Text(l10n.t('rename')),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _renameChatDialog(chat);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.done_all),
+                title: Text(l10n.t('mark_read')),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _markRead(chat);
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
-  }
-
-  String _shortDate(int epochSec) {
-    final dt = DateTime.fromMillisecondsSinceEpoch(epochSec * 1000);
-    final now = DateTime.now();
-    if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
-      return '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
-    }
-    return '${dt.day.toString().padLeft(2, '0')}.${dt.month.toString().padLeft(2, '0')}.';
   }
 }
