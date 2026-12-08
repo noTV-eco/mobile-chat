@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../crypto/chat_e2ee.dart';
@@ -6,6 +7,7 @@ import '../i18n/chat_l10n.dart';
 import '../models/chat_models.dart';
 import '../theme.dart';
 import 'widgets/chat_avatar.dart';
+import 'widgets/state_views.dart';
 
 class RoomInfoPanel extends StatelessWidget {
   const RoomInfoPanel({
@@ -58,6 +60,7 @@ class RoomInfoPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final chatColors = ChatColors.of(context);
     final unlocked = encryption.enabled;
     final photos = messages
         .where((m) => m.mediaType == 'photo')
@@ -72,16 +75,25 @@ class RoomInfoPanel extends StatelessWidget {
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+            padding: const EdgeInsets.fromLTRB(
+              Insets.lg,
+              Insets.xs,
+              Insets.xs,
+              Insets.xs,
+            ),
             child: Row(
               children: [
-                Text(
-                  l10n.t('room_details'),
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
+                Expanded(
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      l10n.t('room_details'),
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
                 ),
-                const Spacer(),
                 if (onClose != null)
                   IconButton(
                     icon: const Icon(Icons.close),
@@ -94,7 +106,7 @@ class RoomInfoPanel extends StatelessWidget {
           const Divider(height: 1),
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(Insets.lg),
               children: [
                 Column(
                   children: [
@@ -103,7 +115,7 @@ class RoomInfoPanel extends StatelessWidget {
                       seed: chat.key,
                       imageUrl: chat.avatarUrl(origin: origin),
                       headers: authHeaders,
-                      radius: 36,
+                      radius: 40,
                       kind: chat.kind,
                       showBadge: true,
                     ),
@@ -111,6 +123,8 @@ class RoomInfoPanel extends StatelessWidget {
                     Text(
                       chat.title,
                       textAlign: TextAlign.center,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.titleLarge?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
@@ -184,7 +198,7 @@ class RoomInfoPanel extends StatelessWidget {
                                     : Icons.call_outlined,
                                 size: 18,
                                 color: call.active
-                                    ? NoemtChatTheme.e2eeUnlocked
+                                    ? chatColors.success
                                     : theme.colorScheme.primary,
                               ),
                               const SizedBox(width: 8),
@@ -248,7 +262,18 @@ class RoomInfoPanel extends StatelessWidget {
                                   ),
                                 ],
                                 TextButton.icon(
-                                  onPressed: () => onCallAction('end'),
+                                  onPressed: () async {
+                                    final ok = await confirmAction(
+                                      context,
+                                      icon: Icons.call_end_rounded,
+                                      title: l10n.t('call_end'),
+                                      message: l10n.t('call_end_confirm'),
+                                      confirmLabel: l10n.t('call_end'),
+                                      cancelLabel: l10n.t('cancel'),
+                                      destructive: true,
+                                    );
+                                    if (ok) await onCallAction('end');
+                                  },
                                   icon: Icon(
                                     Icons.stop_circle_outlined,
                                     size: 16,
@@ -284,8 +309,8 @@ class RoomInfoPanel extends StatelessWidget {
                                   : Icons.lock_outline_rounded,
                               size: 18,
                               color: unlocked
-                                  ? NoemtChatTheme.e2eeUnlocked
-                                  : NoemtChatTheme.e2eeGold,
+                                  ? chatColors.success
+                                  : chatColors.warning,
                             ),
                             const SizedBox(width: 8),
                             Expanded(
@@ -400,7 +425,11 @@ class RoomInfoPanel extends StatelessWidget {
                               leading: ChatAvatar(
                                 title: m.name,
                                 seed: m.id,
-                                radius: 16,
+                                imageUrl: m.id.isNotEmpty
+                                    ? '$origin/api/avatar/${Uri.encodeComponent(m.id)}'
+                                    : null,
+                                headers: authHeaders,
+                                radius: 18,
                               ),
                               title: Text(
                                 m.name,
@@ -463,9 +492,15 @@ class RoomInfoPanel extends StatelessWidget {
                             ),
                             httpHeaders: authHeaders,
                             fit: BoxFit.cover,
-                            errorWidget: (_, _, _) => Container(
-                              color: theme.dividerColor.withValues(alpha: 0.2),
-                              child: const Icon(Icons.photo_outlined, size: 20),
+                            placeholder: (_, _) =>
+                                ColoredBox(color: chatColors.subtle),
+                            errorWidget: (_, _, _) => ColoredBox(
+                              color: chatColors.subtle,
+                              child: Icon(
+                                Icons.broken_image_outlined,
+                                size: 20,
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
                             ),
                           ),
                         ),
@@ -481,8 +516,20 @@ class RoomInfoPanel extends StatelessWidget {
                       l10n.t('conversation_id'),
                       style: theme.textTheme.labelMedium,
                     ),
-                    subtitle: SelectableText(
-                      '${chat.chatId}${chat.threadId > 0 ? ' (topic ${chat.threadId})' : ''}',
+                    subtitle: Text(_idLabel),
+                    trailing: IconButton(
+                      tooltip: l10n.t('copy_id'),
+                      icon: const Icon(Icons.copy_rounded, size: 18),
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: _idLabel));
+                        HapticFeedback.selectionClick();
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context)
+                          ..hideCurrentSnackBar()
+                          ..showSnackBar(
+                            SnackBar(content: Text(l10n.t('copied'))),
+                          );
+                      },
                     ),
                   ),
                 ),
@@ -493,6 +540,10 @@ class RoomInfoPanel extends StatelessWidget {
       ),
     );
   }
+
+  String get _idLabel => chat.threadId > 0
+      ? '${chat.chatId} · ${l10n.t('topic')} ${chat.threadId}'
+      : chat.chatId;
 
   String _subtitle() {
     final count = info.membersCount > 0 ? info.membersCount : chat.membersCount;

@@ -1337,8 +1337,7 @@ class _ConversationPaneState extends State<ConversationPane> {
                   (msg.date - prev.date).abs() < 300;
               // GlobalKeys must be unique: only the first copy of an id gets one.
               final firstOfId =
-                  widget.messages.indexWhere((m) => m.id == msg.id) ==
-                  msgIndex;
+                  widget.messages.indexWhere((m) => m.id == msg.id) == msgIndex;
               return KeyedSubtree(
                 key: firstOfId ? _keyFor(msg.id) : null,
                 child: Column(
@@ -1578,8 +1577,11 @@ class _ConversationPaneState extends State<ConversationPane> {
           Align(
             alignment: Alignment.centerRight,
             widthFactor: 1,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
+            // Wrap, not Row: at large text sizes the meta line breaks instead
+            // of overflowing narrow bubbles.
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (isEncrypted)
                   Padding(

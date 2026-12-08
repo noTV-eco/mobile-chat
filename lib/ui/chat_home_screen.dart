@@ -1342,51 +1342,65 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
           kind: chat.kind,
           showBadge: true,
         ),
-        title: Row(
-          children: [
-            if (chat.pinned)
-              Padding(
-                padding: const EdgeInsets.only(right: Insets.xs),
-                child: Icon(
-                  Icons.push_pin_rounded,
-                  size: 14,
-                  color: scheme.onSurfaceVariant,
+        title: LayoutBuilder(
+          builder: (context, constraints) => Row(
+            children: [
+              if (chat.pinned)
+                Padding(
+                  padding: const EdgeInsets.only(right: Insets.xs),
+                  child: Icon(
+                    Icons.push_pin_rounded,
+                    size: 14,
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
-              ),
-            if (widget.e2ee.isUnlocked(chat.key))
-              Padding(
-                padding: const EdgeInsets.only(right: Insets.xs),
-                child: Icon(
-                  Icons.lock_open_rounded,
-                  size: 14,
-                  color: chatColors.success,
+              if (widget.e2ee.isUnlocked(chat.key))
+                Padding(
+                  padding: const EdgeInsets.only(right: Insets.xs),
+                  child: Icon(
+                    Icons.lock_open_rounded,
+                    size: 14,
+                    color: chatColors.success,
+                  ),
                 ),
-              ),
-            Expanded(
-              child: Text(
-                chat.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: hasUnread ? FontWeight.w700 : FontWeight.w600,
-                  color: scheme.onSurface,
-                ),
-              ),
-            ),
-            if (chat.date > 0)
-              Padding(
-                padding: const EdgeInsets.only(left: Insets.sm),
+              Expanded(
                 child: Text(
-                  l10n.relativeListTime(
-                    DateTime.fromMillisecondsSinceEpoch(chat.date * 1000),
-                  ),
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: hasUnread ? scheme.primary : scheme.onSurfaceVariant,
-                    fontWeight: hasUnread ? FontWeight.w700 : null,
+                  chat.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: hasUnread ? FontWeight.w700 : FontWeight.w600,
+                    color: scheme.onSurface,
                   ),
                 ),
               ),
-          ],
+              if (chat.date > 0)
+                // Capped so a long date at large text sizes fades out instead of
+                // pushing the row past the tile edge; the title keeps the rest.
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth * 0.45,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: Insets.sm),
+                    child: Text(
+                      l10n.relativeListTime(
+                        DateTime.fromMillisecondsSinceEpoch(chat.date * 1000),
+                      ),
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.fade,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: hasUnread
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                        fontWeight: hasUnread ? FontWeight.w700 : null,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
         subtitle: Padding(
           padding: const EdgeInsets.only(top: Insets.xxs),

@@ -24,16 +24,20 @@ class ChatAvatar extends StatelessWidget {
   final ChatKind? kind;
   final bool showBadge;
 
-  String get _initials {
+  /// Up to two initials. Uses grapheme clusters so names starting with an
+  /// emoji or a combined character are not cut in half.
+  String get _initials => initialsFor(title);
+
+  static String initialsFor(String title) {
     final parts = title
         .trim()
         .split(RegExp(r'\s+'))
         .where((s) => s.isNotEmpty)
         .toList();
     if (parts.isEmpty) return '?';
-    if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
-    return '${parts[0].substring(0, 1)}${parts[1].substring(0, 1)}'
-        .toUpperCase();
+    String first(String s) => s.characters.first.toUpperCase();
+    if (parts.length == 1) return first(parts.first);
+    return '${first(parts[0])}${first(parts[1])}';
   }
 
   Widget _fallback(Color bg) => CircleAvatar(
@@ -58,6 +62,8 @@ class ChatAvatar extends StatelessWidget {
                 imageUrl: imageUrl!,
                 httpHeaders: headers,
                 fit: BoxFit.cover,
+                fadeInDuration: const Duration(milliseconds: 150),
+                memCacheWidth: (radius * 2 * 3).round(),
                 placeholder: (_, _) => _fallback(color),
                 errorWidget: (_, _, _) => _fallback(color),
               ),
@@ -66,7 +72,7 @@ class ChatAvatar extends StatelessWidget {
         : _fallback(color);
 
     if (!showBadge || kind == null || kind == ChatKind.dm) {
-      return avatar;
+      return ExcludeSemantics(child: avatar);
     }
 
     final (IconData icon, Color badgeColor) = switch (kind!) {
@@ -76,27 +82,29 @@ class ChatAvatar extends StatelessWidget {
       ChatKind.dm => (Icons.person, color),
     };
 
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        avatar,
-        Positioned(
-          right: -2,
-          bottom: -2,
-          child: Container(
-            padding: const EdgeInsets.all(2.5),
-            decoration: BoxDecoration(
-              color: badgeColor,
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: Theme.of(context).colorScheme.surface,
-                width: 1.5,
+    return ExcludeSemantics(
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          avatar,
+          Positioned(
+            right: -2,
+            bottom: -2,
+            child: Container(
+              padding: const EdgeInsets.all(2.5),
+              decoration: BoxDecoration(
+                color: badgeColor,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Theme.of(context).colorScheme.surface,
+                  width: 1.5,
+                ),
               ),
+              child: Icon(icon, size: radius * 0.48, color: Colors.white),
             ),
-            child: Icon(icon, size: radius * 0.48, color: Colors.white),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
