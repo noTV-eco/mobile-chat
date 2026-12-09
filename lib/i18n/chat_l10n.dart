@@ -1,6 +1,6 @@
 import 'dart:ui';
 
-/// Bilingual German & English UI strings for noemt Chat.
+/// Bilingual German & English UI strings for noTV Chat.
 /// Follows account language (`/api/language`) with device-locale fallback.
 class ChatL10n {
   const ChatL10n(this.lang);
@@ -22,7 +22,7 @@ class ChatL10n {
   }
 
   static const Map<String, String> enStrings = {
-    'app_title': 'noemt Chat',
+    'app_title': 'noTV Chat',
     'sso_subtitle': 'Sign in with your noemt account (account.noemt.dev).',
     'email': 'Email',
     'password': 'Password',
@@ -54,7 +54,7 @@ class ChatL10n {
     'err_2fa_failed': 'The verification code is not valid.',
     'err_2fa_expired': 'The verification step expired. Please sign in again.',
     'err_invalid_cookie': 'Invalid or expired session cookie.',
-    'err_access_denied': 'This account has no access to noemt Chat.',
+    'err_access_denied': 'This account has no access to noTV Chat.',
     'err_phone_required': 'Enter your phone number with country code.',
     'err_send_code': 'Could not send the login code.',
     'err_tg_sign_in': 'Telegram sign-in failed.',
@@ -140,7 +140,7 @@ class ChatL10n {
     'attach_file': 'Attach image or file',
     'stickers_emoji': 'Stickers & emoji',
     'send_message': 'Send message',
-    'channel_readonly': 'Broadcast channel · read-only',
+    'channel_readonly': 'Broadcast channel, read-only',
     'cannot_send': 'You can’t send messages in this conversation.',
     'photo': 'Photo',
     'video': 'Video',
@@ -178,9 +178,9 @@ class ChatL10n {
     'call_not_supported': 'Voice chats are not available on this server.',
     'e2ee_title': 'End-to-end encryption',
     'e2ee_settings': 'Encryption settings',
-    'e2ee_on': 'On · new messages are encrypted',
-    'e2ee_on_no_key': 'On · waiting for the other side’s key',
-    'e2ee_off': 'Off · messages are sent as plain text',
+    'e2ee_on': 'On, new messages are encrypted',
+    'e2ee_on_no_key': 'On, waiting for the other side’s key',
+    'e2ee_off': 'Off, messages are sent as plain text',
     'e2ee_unavailable': 'End-to-end encryption is not available in this chat.',
     'e2ee_dm_info': 'Keys stay on your chat server. Telegram only sees ciphertext. Files, voice messages and stickers are never encrypted.',
     'e2ee_room_info': 'Everyone who should read along needs the same passphrase. Share it outside Telegram. Files, voice messages and stickers are never encrypted.',
@@ -266,9 +266,10 @@ class ChatL10n {
     'chat_unpinned': 'Conversation unpinned',
     'marked_read': 'Marked as read',
     'no_chats_hint': 'Try a different filter or search term.',
-    'no_chats_yet_hint': 'New conversations appear here as soon as messages arrive.',
+    'no_chats_yet_hint':
+        'New conversations appear here as soon as messages arrive.',
     'archived_empty': 'No archived conversations.',
-    'startup_failed': 'Could not start noemt Chat',
+    'startup_failed': 'Could not start noTV Chat',
     'no_search_matches_hint': 'Try other words.',
     'remove_attachment': 'Remove',
     'scroll_to_message': 'Show message',
@@ -277,10 +278,21 @@ class ChatL10n {
     'go_back': 'Back',
     'copy_id': 'Copy ID',
     'loading': 'Loading…',
+    'chats_title': 'Chats',
+    'section_pinned': 'Pinned',
+    'section_all_chats': 'All chats',
+    'unread_summary': '{n} unread',
+    'all_caught_up': 'All caught up',
+    'step_of': 'Step {n} of {total}',
+    'show_all_chats': 'Show all chats',
+    'appearance': 'Appearance',
+    'live_call': 'Live',
+    'members_online': '{n} online',
+    'swipe_reply': 'Swipe to reply',
   };
 
   static const Map<String, String> deStrings = {
-    'app_title': 'noemt Chat',
+    'app_title': 'noTV Chat',
     'sso_subtitle': 'Melde dich mit deinem noemt-Konto an (account.noemt.dev).',
     'email': 'E-Mail',
     'password': 'Passwort',
@@ -313,7 +325,7 @@ class ChatL10n {
     'err_2fa_expired':
         'Der Bestätigungsschritt ist abgelaufen. Bitte melde dich erneut an.',
     'err_invalid_cookie': 'Ungültiges oder abgelaufenes Sitzungs-Cookie.',
-    'err_access_denied': 'Dieses Konto hat keinen Zugriff auf noemt Chat.',
+    'err_access_denied': 'Dieses Konto hat keinen Zugriff auf noTV Chat.',
     'err_phone_required': 'Gib deine Telefonnummer mit Ländervorwahl ein.',
     'err_send_code': 'Der Anmeldecode konnte nicht gesendet werden.',
     'err_tg_sign_in': 'Telegram-Anmeldung fehlgeschlagen.',
@@ -403,7 +415,7 @@ class ChatL10n {
     'attach_file': 'Bild oder Datei anhängen',
     'stickers_emoji': 'Sticker & Emojis',
     'send_message': 'Nachricht senden',
-    'channel_readonly': 'Broadcast-Kanal · nur lesen',
+    'channel_readonly': 'Broadcast-Kanal, nur lesen',
     'cannot_send': 'Du kannst in dieser Unterhaltung keine Nachrichten senden.',
     'photo': 'Foto',
     'video': 'Video',
@@ -440,9 +452,9 @@ class ChatL10n {
     'call_not_supported': 'Sprachchats sind auf diesem Server nicht verfügbar.',
     'e2ee_title': 'Ende-zu-Ende-Verschlüsselung',
     'e2ee_settings': 'Verschlüsselung',
-    'e2ee_on': 'An · neue Nachrichten werden verschlüsselt',
-    'e2ee_on_no_key': 'An · wartet auf den Schlüssel der Gegenseite',
-    'e2ee_off': 'Aus · Nachrichten werden unverschlüsselt gesendet',
+    'e2ee_on': 'An, neue Nachrichten werden verschlüsselt',
+    'e2ee_on_no_key': 'An, wartet auf den Schlüssel der Gegenseite',
+    'e2ee_off': 'Aus, Nachrichten werden unverschlüsselt gesendet',
     'e2ee_unavailable':
         'Ende-zu-Ende-Verschlüsselung ist in diesem Chat nicht verfügbar.',
     'e2ee_dm_info': 'Die Schlüssel bleiben auf deinem Chat-Server. Telegram sieht nur Chiffretext. Dateien, Sprachnachrichten und Sticker werden nie verschlüsselt.',
@@ -532,9 +544,10 @@ class ChatL10n {
     'chat_unpinned': 'Unterhaltung losgelöst',
     'marked_read': 'Als gelesen markiert',
     'no_chats_hint': 'Probiere einen anderen Filter oder Suchbegriff.',
-    'no_chats_yet_hint': 'Neue Unterhaltungen erscheinen hier, sobald Nachrichten eintreffen.',
+    'no_chats_yet_hint':
+        'Neue Unterhaltungen erscheinen hier, sobald Nachrichten eintreffen.',
     'archived_empty': 'Keine archivierten Unterhaltungen.',
-    'startup_failed': 'noemt Chat konnte nicht starten',
+    'startup_failed': 'noTV Chat konnte nicht starten',
     'no_search_matches_hint': 'Probiere andere Wörter.',
     'remove_attachment': 'Entfernen',
     'scroll_to_message': 'Nachricht anzeigen',
@@ -543,6 +556,17 @@ class ChatL10n {
     'go_back': 'Zurück',
     'copy_id': 'ID kopieren',
     'loading': 'Wird geladen …',
+    'chats_title': 'Chats',
+    'section_pinned': 'Angeheftet',
+    'section_all_chats': 'Alle Chats',
+    'unread_summary': '{n} ungelesen',
+    'all_caught_up': 'Alles gelesen',
+    'step_of': 'Schritt {n} von {total}',
+    'show_all_chats': 'Alle Chats anzeigen',
+    'appearance': 'Darstellung',
+    'live_call': 'Live',
+    'members_online': '{n} online',
+    'swipe_reply': 'Zum Antworten wischen',
   };
 
   String t(String key) {

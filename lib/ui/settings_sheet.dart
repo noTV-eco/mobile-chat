@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../i18n/chat_l10n.dart';
 import '../models/chat_models.dart';
 import '../theme.dart';
+import 'widgets/chat_avatar.dart';
+import 'widgets/sheet_actions.dart';
 import 'widgets/state_views.dart';
 
 class ChatSettingsSheet extends StatelessWidget {
@@ -30,57 +32,95 @@ class ChatSettingsSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final tg = session.tgUser;
+    final name = tg != null && tg.displayName.isNotEmpty
+        ? tg.displayName
+        : (session.email ?? l10n.t('account'));
+    final handle = [
+      if (tg != null && tg.username.isNotEmpty) '@${tg.username}',
+      if (session.email != null && session.email!.isNotEmpty) session.email!,
+    ].join(', ');
+
     return SafeArea(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(Insets.xl, 0, Insets.xl, Insets.xl),
+        padding: const EdgeInsets.fromLTRB(Insets.lg, 0, Insets.lg, Insets.xl),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
+                ChatAvatar(
+                  title: name,
+                  seed: session.email ?? name,
+                  radius: 26,
+                ),
+                const SizedBox(width: Insets.md),
                 Expanded(
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      l10n.t('settings'),
-                      style: theme.textTheme.titleLarge,
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleLarge,
+                      ),
+                      if (handle.isNotEmpty)
+                        Text(
+                          handle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                    ],
                   ),
                 ),
                 IconButton(
                   tooltip: l10n.t('close'),
                   onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.close),
+                  icon: const Icon(Icons.close_rounded),
                 ),
               ],
             ),
-            const SizedBox(height: Insets.md),
-            _SectionLabel(l10n.t('theme')),
+            SectionHeading(
+              l10n.t('theme'),
+              padding: const EdgeInsets.fromLTRB(
+                Insets.xs,
+                Insets.xl,
+                Insets.xs,
+                Insets.sm,
+              ),
+            ),
             SegmentedButton<ThemeMode>(
               showSelectedIcon: false,
               segments: [
                 ButtonSegment(
                   value: ThemeMode.system,
-                  icon: const Icon(Icons.brightness_auto_outlined),
                   label: _SegmentLabel(l10n.t('theme_system')),
                 ),
                 ButtonSegment(
                   value: ThemeMode.light,
-                  icon: const Icon(Icons.light_mode_outlined),
                   label: _SegmentLabel(l10n.t('theme_light')),
                 ),
                 ButtonSegment(
                   value: ThemeMode.dark,
-                  icon: const Icon(Icons.dark_mode_outlined),
                   label: _SegmentLabel(l10n.t('theme_dark')),
                 ),
               ],
               selected: {themeMode},
               onSelectionChanged: (sel) => onThemeModeChanged(sel.first),
             ),
-            const SizedBox(height: Insets.xl),
-            _SectionLabel(l10n.t('language')),
+            SectionHeading(
+              l10n.t('language'),
+              padding: const EdgeInsets.fromLTRB(
+                Insets.xs,
+                Insets.xl,
+                Insets.xs,
+                Insets.sm,
+              ),
+            ),
             SegmentedButton<String>(
               showSelectedIcon: false,
               segments: [
@@ -103,47 +143,43 @@ class ChatSettingsSheet extends StatelessWidget {
                 onLanguageChanged(picked == 'auto' ? null : picked);
               },
             ),
-            const SizedBox(height: Insets.xl),
-            _SectionLabel(l10n.t('account')),
-            Card(
-              child: Column(
+            if ((session.email != null && session.email!.isNotEmpty) ||
+                tg != null) ...[
+              SectionHeading(
+                l10n.t('account'),
+                padding: const EdgeInsets.fromLTRB(
+                  Insets.xs,
+                  Insets.xl,
+                  Insets.xs,
+                  Insets.sm,
+                ),
+              ),
+              SheetActionGroup(
                 children: [
                   if (session.email != null && session.email!.isNotEmpty)
-                    ListTile(
-                      leading: const Icon(Icons.badge_outlined),
-                      title: Text(
-                        session.email!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text(l10n.t('noemt_account')),
+                    _InfoRow(
+                      icon: Icons.badge_outlined,
+                      title: session.email!,
+                      subtitle: l10n.t('noemt_account'),
                     ),
-                  if (session.tgUser != null)
-                    ListTile(
-                      leading: const Icon(Icons.send_rounded),
-                      title: Text(
-                        session.tgUser!.displayName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text(
-                        [
-                          if (session.tgUser!.username.isNotEmpty)
-                            '@${session.tgUser!.username}',
-                          if (session.tgUser!.phone.isNotEmpty)
-                            session.tgUser!.phone,
-                        ].join(' · '),
-                      ),
+                  if (tg != null)
+                    _InfoRow(
+                      icon: Icons.send_rounded,
+                      title: tg.displayName,
+                      subtitle: [
+                        if (tg.username.isNotEmpty) '@${tg.username}',
+                        if (tg.phone.isNotEmpty) tg.phone,
+                      ].join(', '),
                     ),
                 ],
               ),
-            ),
-            const SizedBox(height: Insets.lg),
+            ],
+            const SizedBox(height: Insets.xl),
             OutlinedButton.icon(
               onPressed: () async {
                 final ok = await confirmAction(
                   context,
-                  icon: Icons.link_off,
+                  icon: Icons.link_off_rounded,
                   title: l10n.t('telegram_logout'),
                   message: l10n.t('telegram_logout_confirm'),
                   confirmLabel: l10n.t('disconnect'),
@@ -154,15 +190,19 @@ class ChatSettingsSheet extends StatelessWidget {
                 Navigator.of(context).pop();
                 await onLogoutTelegram();
               },
-              icon: const Icon(Icons.link_off),
+              icon: const Icon(Icons.link_off_rounded),
               label: Text(l10n.t('telegram_logout')),
             ),
-            const SizedBox(height: Insets.sm),
-            FilledButton.tonalIcon(
+            const SizedBox(height: Insets.sm + 2),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: scheme.error,
+                side: BorderSide(color: scheme.error.withValues(alpha: 0.5)),
+              ),
               onPressed: () async {
                 final ok = await confirmAction(
                   context,
-                  icon: Icons.logout,
+                  icon: Icons.logout_rounded,
                   title: l10n.t('sign_out'),
                   message: l10n.t('sign_out_confirm'),
                   confirmLabel: l10n.t('sign_out'),
@@ -173,7 +213,7 @@ class ChatSettingsSheet extends StatelessWidget {
                 Navigator.of(context).pop();
                 await onLogoutSso();
               },
-              icon: const Icon(Icons.logout),
+              icon: const Icon(Icons.logout_rounded),
               label: Text(l10n.t('sign_out')),
             ),
           ],
@@ -183,24 +223,50 @@ class ChatSettingsSheet extends StatelessWidget {
   }
 }
 
-class _SectionLabel extends StatelessWidget {
-  const _SectionLabel(this.text);
+class _InfoRow extends StatelessWidget {
+  const _InfoRow({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+  });
 
-  final String text;
+  final IconData icon;
+  final String title;
+  final String subtitle;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: Insets.sm),
-      child: Semantics(
-        header: true,
-        child: Text(
-          text,
-          style: theme.textTheme.labelLarge?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+      padding: const EdgeInsets.symmetric(
+        horizontal: Insets.xs,
+        vertical: Insets.sm,
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 22, color: ChatColors.of(context).muted),
+          const SizedBox(width: Insets.lg),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyLarge,
+                ),
+                if (subtitle.isNotEmpty)
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall,
+                  ),
+              ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Matches NoemtChatTheme.bgDark. -->
-    <color name="launch_background">#0E1015</color>
+    <!-- Matches ChatColors.ground (dark). -->
+    <color name="launch_background">#18181A</color>
 </resources>

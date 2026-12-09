@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Matches NoemtChatTheme.bgLight so the launch screen blends into the first Flutter frame. -->
-    <color name="launch_background">#F4F5F7</color>
+    <!-- Matches ChatColors.ground (light) so the launch screen blends into the first Flutter frame. -->
+    <color name="launch_background">#FFFFFF</color>
 </resources>

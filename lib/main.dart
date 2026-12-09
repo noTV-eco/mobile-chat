@@ -15,7 +15,6 @@ import 'services/chat_notifications.dart';
 import 'theme.dart';
 import 'ui/chat_home_screen.dart';
 import 'ui/login_screen.dart';
-import 'ui/widgets/brand_logo.dart';
 import 'ui/widgets/state_views.dart';
 
 Future<void> main() async {
@@ -144,7 +143,10 @@ class _NoemtChatAppState extends State<NoemtChatApp> {
     final String stage;
     if (_checking) {
       stage = 'splash';
-      home = _SplashScreen(label: l10n.t('loading'));
+      home = _SplashScreen(
+        label: l10n.t('loading'),
+        title: l10n.t('app_title'),
+      );
     } else if (_startupError != null) {
       stage = 'error';
       home = Scaffold(
@@ -205,7 +207,7 @@ class _NoemtChatAppState extends State<NoemtChatApp> {
         );
       },
       home: AnimatedSwitcher(
-        duration: Motion.slow,
+        duration: Motion.medium,
         switchInCurve: Motion.curve,
         switchOutCurve: Curves.easeIn,
         child: KeyedSubtree(key: ValueKey(stage), child: home),
@@ -214,30 +216,30 @@ class _NoemtChatAppState extends State<NoemtChatApp> {
   }
 }
 
-/// Shown while the stored session is checked. Matches the native launch screen
-/// (same background, centered logo) so start-up feels like one continuous step.
+/// Shown while the stored session is checked: the app name and a thin
+/// progress line, on the same ground as the launch screen.
 class _SplashScreen extends StatelessWidget {
-  const _SplashScreen({required this.label});
+  const _SplashScreen({required this.label, required this.title});
 
   final String label;
+  final String title;
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Scaffold(
       body: Center(
         child: Semantics(
           label: label,
           liveRegion: true,
-          child: const Column(
+          child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              BrandLogo(size: 96),
-              SizedBox(height: Insets.xl),
-              SizedBox(
-                width: 28,
-                height: 28,
-                child: CircularProgressIndicator(strokeWidth: 2.5),
+              ExcludeSemantics(
+                child: Text(title, style: theme.textTheme.headlineMedium),
               ),
+              const SizedBox(height: Insets.lg),
+              const SizedBox(width: 120, child: LinearProgressIndicator()),
             ],
           ),
         ),

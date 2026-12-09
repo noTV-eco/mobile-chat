@@ -1,10 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme.dart';
 
 /// Centered icon + title + explanation + optional action, used for empty and
-/// error states. Scrollable so it never overflows at large text scales, and so it
-/// can sit inside a [RefreshIndicator].
+/// error states. Scrollable so it never overflows at large text scales, and
+/// so it can sit inside a [RefreshIndicator].
 class StateMessage extends StatelessWidget {
   const StateMessage({
     super.key,
@@ -21,6 +23,8 @@ class StateMessage extends StatelessWidget {
   final String title;
   final String? message;
   final String? actionLabel;
+
+  /// Kept for call sites; the action is a plain text button.
   final IconData? actionIcon;
   final VoidCallback? onAction;
   final bool isError;
@@ -28,8 +32,7 @@ class StateMessage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final tint = isError ? scheme.error : scheme.primary;
+    final colors = ChatColors.of(context);
 
     return LayoutBuilder(
       builder: (context, constraints) => SingleChildScrollView(
@@ -44,18 +47,16 @@ class StateMessage extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.all(Insets.xl),
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 360),
+                constraints: const BoxConstraints(maxWidth: 320),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      width: 72,
-                      height: 72,
-                      decoration: BoxDecoration(
-                        color: tint.withValues(alpha: 0.12),
-                        shape: BoxShape.circle,
+                    ExcludeSemantics(
+                      child: Icon(
+                        icon,
+                        size: 40,
+                        color: isError ? theme.colorScheme.error : colors.muted,
                       ),
-                      child: Icon(icon, size: 34, color: tint),
                     ),
                     const SizedBox(height: Insets.lg),
                     Text(
@@ -68,15 +69,16 @@ class StateMessage extends StatelessWidget {
                       Text(
                         message!,
                         textAlign: TextAlign.center,
-                        style: theme.textTheme.bodySmall,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: colors.muted,
+                        ),
                       ),
                     ],
                     if (actionLabel != null && onAction != null) ...[
                       const SizedBox(height: Insets.lg),
-                      FilledButton.tonalIcon(
+                      FilledButton(
                         onPressed: onAction,
-                        icon: Icon(actionIcon ?? Icons.refresh, size: 18),
-                        label: Text(actionLabel!),
+                        child: Text(actionLabel!),
                       ),
                     ],
                   ],
@@ -90,54 +92,13 @@ class StateMessage extends StatelessWidget {
   }
 }
 
-/// Slow opacity pulse for skeleton placeholders. One controller per skeleton
-/// list, not per row.
-class SkeletonPulse extends StatefulWidget {
-  const SkeletonPulse({super.key, required this.child});
-
-  final Widget child;
-
-  @override
-  State<SkeletonPulse> createState() => _SkeletonPulseState();
-}
-
-class _SkeletonPulseState extends State<SkeletonPulse>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1100),
-  );
-  late final Animation<double> _opacity = Tween<double>(
-    begin: 0.45,
-    end: 1,
-  ).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut));
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl.repeat(reverse: true);
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // Respect "remove animations" accessibility setting.
-    if (MediaQuery.disableAnimationsOf(context)) return widget.child;
-    return FadeTransition(opacity: _opacity, child: widget.child);
-  }
-}
-
+/// A quiet, static placeholder block.
 class SkeletonBox extends StatelessWidget {
   const SkeletonBox({
     super.key,
     this.width,
     required this.height,
-    this.radius = Radii.sm,
+    this.radius = Radii.xs,
     this.circle = false,
   });
 
@@ -148,12 +109,11 @@ class SkeletonBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = ChatColors.of(context).subtle;
     return Container(
       width: width,
       height: height,
       decoration: BoxDecoration(
-        color: color,
+        color: ChatColors.of(context).surface,
         shape: circle ? BoxShape.circle : BoxShape.rectangle,
         borderRadius: circle ? null : BorderRadius.circular(radius),
       ),
@@ -161,7 +121,7 @@ class SkeletonBox extends StatelessWidget {
   }
 }
 
-/// Placeholder rows shaped like chat list tiles.
+/// Placeholder rows shaped like chat list rows.
 class ChatListSkeleton extends StatelessWidget {
   const ChatListSkeleton({super.key, this.rows = 9, this.semanticLabel});
 
@@ -174,37 +134,36 @@ class ChatListSkeleton extends StatelessWidget {
       label: semanticLabel,
       liveRegion: true,
       child: ExcludeSemantics(
-        child: SkeletonPulse(
-          child: ListView.builder(
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: rows,
-            itemBuilder: (_, i) => Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: Insets.lg,
-                vertical: Insets.md,
-              ),
-              child: Row(
-                children: [
-                  const SkeletonBox(width: 44, height: 44, circle: true),
-                  const SizedBox(width: Insets.lg),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        FractionallySizedBox(
-                          widthFactor: 0.45 + (i % 3) * 0.12,
-                          child: const SkeletonBox(height: 12),
-                        ),
-                        const SizedBox(height: Insets.sm),
-                        FractionallySizedBox(
-                          widthFactor: 0.7 + (i % 2) * 0.15,
-                          child: const SkeletonBox(height: 10),
-                        ),
-                      ],
-                    ),
+        child: ListView.builder(
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(top: Insets.sm),
+          itemCount: rows,
+          itemBuilder: (_, i) => Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Insets.lg,
+              vertical: Insets.md - 2,
+            ),
+            child: Row(
+              children: [
+                const SkeletonBox(width: 48, height: 48, circle: true),
+                const SizedBox(width: Insets.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      FractionallySizedBox(
+                        widthFactor: 0.4 + (i % 3) * 0.12,
+                        child: const SkeletonBox(height: 12),
+                      ),
+                      const SizedBox(height: Insets.sm),
+                      FractionallySizedBox(
+                        widthFactor: 0.6 + (i % 2) * 0.2,
+                        child: const SkeletonBox(height: 10),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -220,13 +179,13 @@ class MessageListSkeleton extends StatelessWidget {
   final String? semanticLabel;
 
   static const _rows = [
-    (false, 0.55, 44.0),
-    (false, 0.4, 36.0),
-    (true, 0.5, 44.0),
-    (false, 0.65, 60.0),
-    (true, 0.35, 36.0),
-    (true, 0.6, 52.0),
-    (false, 0.45, 36.0),
+    (false, 0.55, 40.0),
+    (false, 0.4, 40.0),
+    (true, 0.5, 40.0),
+    (false, 0.65, 58.0),
+    (true, 0.35, 40.0),
+    (true, 0.6, 58.0),
+    (false, 0.45, 40.0),
   ];
 
   @override
@@ -235,33 +194,136 @@ class MessageListSkeleton extends StatelessWidget {
       label: semanticLabel,
       liveRegion: true,
       child: ExcludeSemantics(
-        child: SkeletonPulse(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final maxW = constraints.maxWidth.clamp(0.0, 560.0);
-              return ListView(
-                reverse: true,
-                physics: const NeverScrollableScrollPhysics(),
-                padding: const EdgeInsets.all(Insets.md),
-                children: [
-                  for (final (out, factor, height) in _rows)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: Insets.xs),
-                      child: Align(
-                        alignment: out
-                            ? Alignment.centerRight
-                            : Alignment.centerLeft,
-                        child: SkeletonBox(
-                          width: maxW * factor,
-                          height: height,
-                          radius: Radii.lg,
-                        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final maxW = constraints.maxWidth.clamp(0.0, 560.0);
+            return ListView(
+              reverse: true,
+              physics: const NeverScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(Insets.lg),
+              children: [
+                for (final (out, factor, height) in _rows)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: Insets.xs),
+                    child: Align(
+                      alignment: out
+                          ? Alignment.centerRight
+                          : Alignment.centerLeft,
+                      child: SkeletonBox(
+                        width: maxW * factor,
+                        height: height,
+                        radius: Radii.lg,
                       ),
                     ),
-                ],
-              );
-            },
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// Three softly pulsing dots, the "someone is typing" signal. Only animates
+/// while it is on screen; static when the platform asks for reduced motion.
+class TypingDots extends StatefulWidget {
+  const TypingDots({super.key, required this.color, this.size = 5});
+
+  final Color color;
+  final double size;
+
+  @override
+  State<TypingDots> createState() => _TypingDotsState();
+}
+
+class _TypingDotsState extends State<TypingDots>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.disableAnimationsOf(context);
+    final s = widget.size;
+    return ExcludeSemantics(
+      child: SizedBox(
+        width: s * 3 + s * 0.8 * 2,
+        height: s * 2.2,
+        child: AnimatedBuilder(
+          animation: _ctrl,
+          builder: (context, _) => Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              for (var i = 0; i < 3; i++)
+                Container(
+                  width: s,
+                  height: s,
+                  decoration: BoxDecoration(
+                    color: widget.color.withValues(
+                      alpha: still
+                          ? 0.8
+                          : 0.45 +
+                                0.55 *
+                                    math.max(
+                                      0,
+                                      math.sin(
+                                        (_ctrl.value - i * 0.16) * 2 * math.pi,
+                                      ),
+                                    ),
+                    ),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+            ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Plain sentence-case heading for a group of rows ("Pinned", "Account").
+class SectionHeading extends StatelessWidget {
+  const SectionHeading(this.text, {super.key, this.padding, this.trailing});
+
+  final String text;
+  final EdgeInsetsGeometry? padding;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding:
+          padding ??
+          const EdgeInsets.fromLTRB(Insets.lg, Insets.lg, Insets.lg, Insets.xs),
+      child: Semantics(
+        header: true,
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: ChatColors.of(context).muted,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            ?trailing,
+          ],
         ),
       ),
     );
@@ -284,13 +346,17 @@ Future<bool> confirmAction(
     builder: (ctx) {
       final scheme = Theme.of(ctx).colorScheme;
       return AlertDialog(
-        icon: icon != null
-            ? Icon(icon, color: destructive ? scheme.error : scheme.primary)
-            : null,
         title: Text(title),
         content: message != null ? Text(message) : null,
+        actionsPadding: const EdgeInsets.fromLTRB(
+          Insets.lg,
+          0,
+          Insets.lg,
+          Insets.lg,
+        ),
         actions: [
           TextButton(
+            style: TextButton.styleFrom(foregroundColor: scheme.onSurface),
             onPressed: () => Navigator.of(ctx).pop(false),
             child: Text(cancelLabel),
           ),

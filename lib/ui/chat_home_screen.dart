@@ -15,8 +15,8 @@ import '../theme.dart';
 import 'conversation_pane.dart';
 import 'room_info_panel.dart';
 import 'settings_sheet.dart';
-import 'widgets/brand_logo.dart';
 import 'widgets/chat_avatar.dart';
+import 'widgets/sheet_actions.dart';
 import 'widgets/state_views.dart';
 
 class ChatHomeScreen extends StatefulWidget {
@@ -65,6 +65,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
   WsConnectionState _wsState = WsConnectionState.disconnected;
 
   ChatFilter _filter = ChatFilter.all;
+
   String _searchQuery = '';
   bool _loadingChats = true;
   String? _chatsError;
@@ -377,7 +378,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
                   target?.title ??
                   (message.senderName.isNotEmpty
                       ? message.senderName
-                      : 'noemt Chat'),
+                      : widget.l10n.t('app_title')),
               body: ChatE2eeService.isEncryptedText(message.displayText)
                   ? widget.l10n.t('e2ee_locked')
                   : (message.displayText.isNotEmpty
@@ -577,6 +578,8 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
       await _refreshChats();
     } catch (e) {
       _showSnack(describeError(e, widget.l10n));
+      // A swipe may have hidden the row already; bring the list back in sync.
+      unawaited(_refreshChats());
     }
   }
 
@@ -780,6 +783,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (_) => ChatSettingsSheet(
         l10n: widget.l10n,
         session: widget.session,
@@ -824,6 +828,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      showDragHandle: false,
       builder: (ctx) => FractionallySizedBox(
         heightFactor: 0.9,
         child: _buildRoomInfoPanel(
@@ -881,6 +886,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
         },
         child: Scaffold(
           body: SafeArea(
+            bottom: false,
             child: AnimatedSwitcher(
               duration: Motion.medium,
               switchInCurve: Motion.curve,
@@ -890,7 +896,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
                     child.key is ValueKey<String> &&
                     (child.key! as ValueKey<String>).value != 'list';
                 final offset = Tween<Offset>(
-                  begin: Offset(isConversation ? 0.12 : -0.06, 0),
+                  begin: Offset(isConversation ? 0.08 : -0.04, 0),
                   end: Offset.zero,
                 ).animate(animation);
                 return FadeTransition(
@@ -909,7 +915,10 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
                     )
                   : KeyedSubtree(
                       key: const ValueKey('list'),
-                      child: _buildSidebar(isTablet: false),
+                      child: SafeArea(
+                        top: false,
+                        child: _buildSidebar(isTablet: false),
+                      ),
                     ),
             ),
           ),
@@ -917,29 +926,37 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
       );
     }
 
-    // Tablet / Desktop: persistent chat list sidebar + active conversation + optional collapsible right drawer
+    // Tablet: chat list | conversation | details, split by 1 px lines.
+    final showInfo = isWideTablet && _infoOpen && _activeChat != null;
     return Scaffold(
       body: SafeArea(
         child: Row(
           children: [
             SizedBox(
-              width: isWideTablet ? 340 : 300,
+              width: isWideTablet ? 380 : 330,
               child: _buildSidebar(isTablet: true),
             ),
             const VerticalDivider(width: 1),
             Expanded(
-              child: _activeChat == null
-                  ? _buildEmptySelection(context)
-                  : _buildConversationPane(
-                      _activeChat!,
-                      showBackButton: false,
-                      isWideTablet: isWideTablet,
-                    ),
+              child: AnimatedSwitcher(
+                duration: Motion.medium,
+                switchInCurve: Motion.curve,
+                child: _activeChat == null
+                    ? KeyedSubtree(
+                        key: const ValueKey('none'),
+                        child: _buildEmptySelection(context),
+                      )
+                    : _buildConversationPane(
+                        _activeChat!,
+                        showBackButton: false,
+                        isWideTablet: isWideTablet,
+                      ),
+              ),
             ),
-            if (isWideTablet && _infoOpen && _activeChat != null) ...[
+            if (showInfo) ...[
               const VerticalDivider(width: 1),
               SizedBox(
-                width: 320,
+                width: 360,
                 child: _buildRoomInfoPanel(
                   _activeChat!,
                   onClose: () => setState(() => _infoOpen = false),
@@ -962,7 +979,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
   Widget _buildEmptySelection(BuildContext context) {
     final l10n = widget.l10n;
     return StateMessage(
-      icon: Icons.forum_outlined,
+      icon: Icons.chat_bubble_outline_rounded,
       title: l10n.t('select_conversation'),
       message: l10n.t('select_conversation_hint'),
     );
@@ -1044,20 +1061,86 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
     );
   }
 
+  bool _matchesKind(ChatDialog c, ChatFilter filter) => switch (filter) {
+    ChatFilter.all || ChatFilter.archived => true,
+    ChatFilter.dm => c.kind == ChatKind.dm,
+    ChatFilter.group => c.kind == ChatKind.group,
+    ChatFilter.wa => c.kind == ChatKind.wa,
+    ChatFilter.channel => c.kind == ChatKind.channel,
+  };
+
+  /// Chats with something unread for a filter pill's counter.
+  int _unreadChatsFor(ChatFilter filter) {
+    if (filter == ChatFilter.archived) return 0;
+    return _chats
+        .where(
+          (c) => _matchesKind(c, filter) && (c.unreadCount > 0 || c.unreadMark),
+        )
+        .length;
+  }
+
+  String _kindLabel(ChatDialog chat) {
+    final l10n = widget.l10n;
+    return switch (chat.kind) {
+      ChatKind.wa => l10n.t('wa_bridge'),
+      ChatKind.dm => l10n.t('direct_message'),
+      ChatKind.channel => l10n.t('channel'),
+      ChatKind.group => chat.isForum ? l10n.t('forum') : l10n.t('group'),
+    };
+  }
+
+  Widget _buildListHeader(ThemeData theme, ChatL10n l10n) {
+    final user = widget.session.tgUser;
+    final accountName = user != null && user.displayName.isNotEmpty
+        ? user.displayName
+        : (widget.session.email ?? '?');
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        Insets.lg + 4,
+        Insets.sm,
+        Insets.xs,
+        Insets.xs,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(
+                l10n.t('chats_title'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.headlineMedium,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: l10n.t('settings'),
+            onPressed: _openSettings,
+            icon: ChatAvatar(
+              title: accountName,
+              seed: widget.session.email ?? accountName,
+              radius: 17,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSidebar({required bool isTablet}) {
     final l10n = widget.l10n;
     final theme = Theme.of(context);
-    final chatColors = ChatColors.of(context);
+    final scheme = theme.colorScheme;
+    final colors = ChatColors.of(context);
     final items = _filteredChats;
-    // Chip row grows with the system text size so labels never clip.
-    final chipRowHeight = 28 + MediaQuery.textScalerOf(context).scale(20);
 
     final filters = [
       (ChatFilter.all, l10n.t('filter_all')),
       (ChatFilter.dm, l10n.t('filter_dm')),
       (ChatFilter.group, l10n.t('filter_group')),
-      (ChatFilter.wa, l10n.t('filter_wa')),
       (ChatFilter.channel, l10n.t('filter_channel')),
+      (ChatFilter.wa, l10n.t('filter_wa')),
       (ChatFilter.archived, l10n.t('filter_archived')),
     ];
 
@@ -1090,7 +1173,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
               ? Icons.search_off_rounded
               : (_filter == ChatFilter.archived
                     ? Icons.archive_outlined
-                    : Icons.forum_outlined),
+                    : Icons.chat_bubble_outline_rounded),
           title: _filter == ChatFilter.archived && !searching
               ? l10n.t('archived_empty')
               : l10n.t(filtered ? 'no_chats' : 'no_chats_yet'),
@@ -1098,13 +1181,8 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
           actionLabel: searching
               ? l10n.t('clear_search')
               : (_filter != ChatFilter.all
-                    ? l10n.t('filter_all')
+                    ? l10n.t('show_all_chats')
                     : l10n.t('refresh')),
-          actionIcon: searching
-              ? Icons.clear_rounded
-              : (_filter != ChatFilter.all
-                    ? Icons.filter_alt_off_outlined
-                    : Icons.refresh_rounded),
           onAction: searching
               ? _clearSearch
               : (_filter != ChatFilter.all
@@ -1114,62 +1192,14 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
       );
     } else {
       bodyKey = 'list';
-      body = RefreshIndicator(
-        onRefresh: _refreshChats,
-        child: Scrollbar(
-          child: ListView.builder(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.symmetric(vertical: Insets.xs),
-            itemCount: items.length,
-            itemBuilder: (_, i) => KeyedSubtree(
-              key: ValueKey(items[i].key),
-              child: _buildChatTile(items[i], isTablet),
-            ),
-          ),
-        ),
-      );
+      body = _buildChatList(items, isTablet);
     }
 
     return Material(
-      color: theme.colorScheme.surface,
+      color: colors.ground,
       child: Column(
         children: [
-          // Top header
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              Insets.lg,
-              Insets.sm,
-              Insets.xs,
-              Insets.xs,
-            ),
-            child: Row(
-              children: [
-                const BrandLogo(size: 28),
-                const SizedBox(width: Insets.sm),
-                Expanded(
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      l10n.t('app_title'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleLarge,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: l10n.t('refresh'),
-                  icon: const Icon(Icons.refresh_rounded),
-                  onPressed: _loadingChats ? null : _refreshChats,
-                ),
-                IconButton(
-                  tooltip: l10n.t('settings'),
-                  icon: const Icon(Icons.tune_rounded),
-                  onPressed: _openSettings,
-                ),
-              ],
-            ),
-          ),
+          _buildListHeader(theme, l10n),
           AnimatedSize(
             duration: Motion.medium,
             curve: Motion.curve,
@@ -1178,30 +1208,35 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
                     liveRegion: true,
                     child: Container(
                       width: double.infinity,
+                      margin: const EdgeInsets.fromLTRB(
+                        Insets.lg,
+                        Insets.xs,
+                        Insets.lg,
+                        Insets.xs,
+                      ),
                       padding: const EdgeInsets.symmetric(
                         horizontal: Insets.md,
                         vertical: Insets.sm,
                       ),
-                      color: chatColors.warningContainer,
+                      decoration: BoxDecoration(
+                        color: colors.warningContainer,
+                        borderRadius: BorderRadius.circular(Radii.md),
+                      ),
                       child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           SizedBox(
-                            width: 12,
-                            height: 12,
+                            width: 14,
+                            height: 14,
                             child: CircularProgressIndicator(
-                              strokeWidth: 1.6,
-                              color: chatColors.warning,
+                              strokeWidth: 2,
+                              color: colors.warning,
                             ),
                           ),
                           const SizedBox(width: Insets.sm),
                           Flexible(
                             child: Text(
                               l10n.t('reconnecting'),
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                color: theme.colorScheme.onSurface,
-                              ),
-                              textAlign: TextAlign.center,
+                              style: theme.textTheme.bodyMedium,
                             ),
                           ),
                         ],
@@ -1210,25 +1245,29 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
                   )
                 : const SizedBox(width: double.infinity),
           ),
-          // Search box
           Padding(
             padding: const EdgeInsets.fromLTRB(
-              Insets.md,
-              Insets.sm,
-              Insets.md,
+              Insets.lg,
+              Insets.xs,
+              Insets.lg,
               Insets.sm,
             ),
             child: TextField(
               controller: _searchCtrl,
               textInputAction: TextInputAction.search,
+              style: theme.textTheme.bodyLarge,
               decoration: InputDecoration(
                 isDense: true,
                 hintText: l10n.t('search_chats'),
-                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                prefixIcon: const Icon(Icons.search_rounded, size: 22),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: Insets.lg,
+                  vertical: Insets.md,
+                ),
                 suffixIcon: _searchQuery.isNotEmpty
                     ? IconButton(
                         tooltip: l10n.t('clear_search'),
-                        icon: const Icon(Icons.clear_rounded, size: 18),
+                        icon: const Icon(Icons.close_rounded, size: 20),
                         onPressed: _clearSearch,
                       )
                     : null,
@@ -1237,61 +1276,125 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
               onTapOutside: (_) => FocusScope.of(context).unfocus(),
             ),
           ),
-          // Filter chips
+          // Kind tabs: plain labels, the selected one underlined in cobalt.
           SizedBox(
-            height: chipRowHeight,
-            child: ListView.separated(
+            height: 40 + MediaQuery.textScalerOf(context).scale(8),
+            child: ListView.builder(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: Insets.md),
+              padding: const EdgeInsets.symmetric(horizontal: Insets.sm),
               itemCount: filters.length,
-              separatorBuilder: (_, _) => const SizedBox(width: Insets.sm),
               itemBuilder: (_, i) {
                 final (filter, label) = filters[i];
-                return Center(
-                  child: ChoiceChip(
-                    label: Text(label),
-                    selected: _filter == filter,
-                    onSelected: (_) => _setFilter(filter),
-                  ),
+                return _FilterTab(
+                  label: label,
+                  count: _unreadChatsFor(filter),
+                  selected: _filter == filter,
+                  onTap: () => _setFilter(filter),
                 );
               },
             ),
           ),
-          const SizedBox(height: Insets.xs),
-          const Divider(height: 1),
+          const Divider(),
           AnimatedSize(
             duration: Motion.medium,
             curve: Motion.curve,
             child: _chatsError != null && items.isNotEmpty
-                ? MaterialBanner(
-                    padding: const EdgeInsets.fromLTRB(
-                      Insets.lg,
-                      Insets.sm,
-                      Insets.sm,
-                      0,
-                    ),
-                    leading: Icon(
-                      Icons.cloud_off_rounded,
-                      color: theme.colorScheme.error,
-                    ),
-                    content: Text(_chatsError!),
-                    actions: [
-                      TextButton(
-                        onPressed: _refreshChats,
-                        child: Text(l10n.t('retry')),
+                ? Material(
+                    color: scheme.errorContainer,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        Insets.lg,
+                        Insets.xs,
+                        Insets.xs,
+                        Insets.xs,
                       ),
-                    ],
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.cloud_off_rounded,
+                            size: 20,
+                            color: scheme.onErrorContainer,
+                          ),
+                          const SizedBox(width: Insets.sm),
+                          Expanded(
+                            child: Text(
+                              _chatsError!,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onErrorContainer,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: _refreshChats,
+                            child: Text(l10n.t('retry')),
+                          ),
+                        ],
+                      ),
+                    ),
                   )
                 : const SizedBox(width: double.infinity),
           ),
-          // Chat list
           Expanded(
             child: AnimatedSwitcher(
-              duration: Motion.medium,
+              duration: Motion.fast,
               child: KeyedSubtree(key: ValueKey(bodyKey), child: body),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildChatList(List<ChatDialog> items, bool isTablet) {
+    final l10n = widget.l10n;
+    final showSections =
+        _filter == ChatFilter.all &&
+        _searchQuery.trim().isEmpty &&
+        items.any((c) => c.pinned) &&
+        items.any((c) => !c.pinned);
+    final entries = <Object>[
+      if (showSections) ...[
+        _ListSection.pinned,
+        ...items.where((c) => c.pinned),
+        _ListSection.all,
+        ...items.where((c) => !c.pinned),
+      ] else
+        ...items,
+    ];
+
+    return RefreshIndicator(
+      onRefresh: _refreshChats,
+      child: Scrollbar(
+        child: ListView.builder(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(bottom: Insets.xl),
+          itemCount: entries.length,
+          itemBuilder: (_, i) {
+            final entry = entries[i];
+            if (entry is _ListSection) {
+              return SectionHeading(
+                l10n.t(
+                  entry == _ListSection.pinned
+                      ? 'section_pinned'
+                      : 'section_all_chats',
+                ),
+                padding: EdgeInsets.fromLTRB(
+                  Insets.lg + 4,
+                  i == 0 ? Insets.md : Insets.lg,
+                  Insets.lg,
+                  Insets.xs,
+                ),
+              );
+            }
+            final chat = entry as ChatDialog;
+            return KeyedSubtree(
+              key: ValueKey(chat.key),
+              child: _buildChatTile(chat, isTablet),
+            );
+          },
+        ),
       ),
     );
   }
@@ -1310,158 +1413,85 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
     if (switchedArchive) _refreshChats();
   }
 
+  Future<void> _archiveFromSwipe(ChatDialog chat) async {
+    setState(() {
+      _chats = _chats.where((c) => c.key != chat.key).toList();
+      _archivedChats = _archivedChats.where((c) => c.key != chat.key).toList();
+    });
+    await _toggleArchive(chat);
+  }
+
   Widget _buildChatTile(ChatDialog chat, bool isTablet) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final chatColors = ChatColors.of(context);
+    final colors = ChatColors.of(context);
     final l10n = widget.l10n;
     final selected = isTablet && _activeChat?.key == chat.key;
     final typing = _typingByChat[chat.key];
     final hasUnread = chat.unreadCount > 0 || chat.unreadMark;
     final isLockedPreview = ChatE2eeService.isEncryptedText(chat.lastMessage);
-    final preview = typing != null
-        ? '$typing ${l10n.t('is_typing')}'
-        : (isLockedPreview
-              ? '🔒 ${l10n.t('e2ee_locked')}'
-              : l10n.serverText(chat.lastMessage));
+    final previewText = isLockedPreview
+        ? l10n.t('e2ee_locked')
+        : l10n.serverText(chat.lastMessage);
+    final sender = chat.lastSender.isNotEmpty && chat.kind != ChatKind.channel
+        ? l10n.serverText(chat.lastSender)
+        : '';
+    final ring = chat.hasActiveCall ? colors.success : null;
+    final previewColor = hasUnread ? scheme.onSurface : colors.muted;
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: Insets.xs),
-      child: ListTile(
-        selected: selected,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(Radii.md),
-        ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: Insets.md),
-        leading: ChatAvatar(
-          title: chat.title,
-          seed: chat.key,
-          imageUrl: chat.avatarUrl(),
-          headers: widget.auth.authHeaders(),
-          radius: 24,
-          kind: chat.kind,
-          showBadge: true,
-        ),
-        title: LayoutBuilder(
-          builder: (context, constraints) => Row(
+    final Widget preview = typing != null
+        ? Row(
+            key: const ValueKey('typing'),
             children: [
-              if (chat.pinned)
-                Padding(
-                  padding: const EdgeInsets.only(right: Insets.xs),
-                  child: Icon(
-                    Icons.push_pin_rounded,
-                    size: 14,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              if (widget.e2ee.isUnlocked(chat.key))
-                Padding(
-                  padding: const EdgeInsets.only(right: Insets.xs),
-                  child: Icon(
-                    Icons.lock_open_rounded,
-                    size: 14,
-                    color: chatColors.success,
-                  ),
-                ),
-              Expanded(
+              TypingDots(color: colors.accentText, size: 5),
+              const SizedBox(width: Insets.sm),
+              Flexible(
                 child: Text(
-                  chat.title,
+                  '$typing ${l10n.t('is_typing')}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: hasUnread ? FontWeight.w700 : FontWeight.w600,
-                    color: scheme.onSurface,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: colors.accentText,
                   ),
                 ),
               ),
-              if (chat.date > 0)
-                // Capped so a long date at large text sizes fades out instead of
-                // pushing the row past the tile edge; the title keeps the rest.
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: constraints.maxWidth * 0.45,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: Insets.sm),
-                    child: Text(
-                      l10n.relativeListTime(
-                        DateTime.fromMillisecondsSinceEpoch(chat.date * 1000),
-                      ),
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.fade,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: hasUnread
-                            ? scheme.primary
-                            : scheme.onSurfaceVariant,
-                        fontWeight: hasUnread ? FontWeight.w700 : null,
+            ],
+          )
+        : Text.rich(
+            TextSpan(
+              children: [
+                if (isLockedPreview)
+                  WidgetSpan(
+                    alignment: PlaceholderAlignment.middle,
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: Insets.xs),
+                      child: Icon(
+                        Icons.lock_outline_rounded,
+                        size: 14,
+                        color: colors.muted,
                       ),
                     ),
                   ),
-                ),
-            ],
-          ),
-        ),
-        subtitle: Padding(
-          padding: const EdgeInsets.only(top: Insets.xxs),
-          child: Row(
-            children: [
-              Expanded(
-                child: AnimatedSwitcher(
-                  duration: Motion.fast,
-                  layoutBuilder: (current, previous) => Stack(
-                    alignment: Alignment.centerLeft,
-                    children: [...previous, ?current],
-                  ),
-                  child: Text(
-                    preview,
-                    key: ValueKey(typing != null),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: typing != null
-                          ? scheme.primary
-                          : (hasUnread
-                                ? scheme.onSurface
-                                : scheme.onSurfaceVariant),
-                      fontWeight: typing != null ? FontWeight.w500 : null,
+                if (sender.isNotEmpty)
+                  TextSpan(
+                    text: '$sender: ',
+                    style: TextStyle(
+                      color: scheme.onSurface,
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
-                ),
-              ),
-              if (chat.hasActiveCall)
-                Padding(
-                  padding: const EdgeInsets.only(left: Insets.xs),
-                  child: Icon(
-                    Icons.spatial_audio_off_rounded,
-                    size: 16,
-                    color: chatColors.success,
-                  ),
-                ),
-              if (chat.unreadCount > 0)
-                Padding(
-                  padding: const EdgeInsets.only(left: Insets.sm),
-                  child: Badge(
-                    label: Text(ChatL10n.unreadLabel(chat.unreadCount)),
-                    largeSize: 20,
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                  ),
-                )
-              else if (chat.unreadMark)
-                Padding(
-                  padding: const EdgeInsets.only(left: Insets.sm),
-                  child: Container(
-                    width: 10,
-                    height: 10,
-                    decoration: BoxDecoration(
-                      color: scheme.primary,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
+                TextSpan(text: previewText),
+              ],
+            ),
+            key: const ValueKey('preview'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodyMedium?.copyWith(color: previewColor),
+          );
+
+    final tile = Material(
+      color: selected ? colors.selection : colors.ground,
+      child: InkWell(
         onTap: () {
           if (_activeChat?.key == chat.key && _activeTopicId == 0) return;
           _selectChat(chat);
@@ -1470,7 +1500,177 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
           HapticFeedback.mediumImpact();
           _showChatMenu(chat);
         },
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            Insets.lg,
+            Insets.sm + 2,
+            Insets.lg,
+            Insets.sm + 2,
+          ),
+          child: Row(
+            children: [
+              ChatAvatar(
+                title: chat.title,
+                seed: chat.key,
+                imageUrl: chat.avatarUrl(),
+                headers: widget.auth.authHeaders(),
+                radius: 24,
+                kind: chat.kind,
+                showBadge: true,
+                ringColor: ring,
+              ),
+              const SizedBox(width: Insets.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    LayoutBuilder(
+                      builder: (context, constraints) => Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              chat.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: hasUnread
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          if (chat.pinned)
+                            Padding(
+                              padding: const EdgeInsets.only(left: Insets.xs),
+                              child: Icon(
+                                Icons.push_pin_outlined,
+                                size: 14,
+                                color: colors.muted,
+                              ),
+                            ),
+                          if (widget.e2ee.isUnlocked(chat.key))
+                            Padding(
+                              padding: const EdgeInsets.only(left: Insets.xs),
+                              child: Icon(
+                                Icons.lock_rounded,
+                                size: 14,
+                                color: colors.success,
+                              ),
+                            ),
+                          if (chat.date > 0)
+                            // Capped so a long date at large text sizes fades
+                            // out instead of pushing the row past the edge.
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: constraints.maxWidth * 0.45,
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.only(left: Insets.sm),
+                                child: Text(
+                                  l10n.relativeListTime(
+                                    DateTime.fromMillisecondsSinceEpoch(
+                                      chat.date * 1000,
+                                    ),
+                                  ),
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.fade,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: hasUnread
+                                        ? colors.accentText
+                                        : colors.muted,
+                                    fontWeight: hasUnread
+                                        ? FontWeight.w500
+                                        : FontWeight.w400,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: Insets.xxs),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: AnimatedSwitcher(
+                            duration: Motion.fast,
+                            layoutBuilder: (current, previous) => Stack(
+                              alignment: Alignment.centerLeft,
+                              children: [...previous, ?current],
+                            ),
+                            child: preview,
+                          ),
+                        ),
+                        if (chat.hasActiveCall)
+                          Padding(
+                            padding: const EdgeInsets.only(left: Insets.xs),
+                            child: Icon(
+                              Icons.graphic_eq_rounded,
+                              size: 18,
+                              color: colors.success,
+                            ),
+                          ),
+                        if (chat.unreadCount > 0)
+                          Padding(
+                            padding: const EdgeInsets.only(left: Insets.sm),
+                            child: _UnreadBadge(
+                              label: ChatL10n.unreadLabel(chat.unreadCount),
+                            ),
+                          )
+                        else if (chat.unreadMark)
+                          Padding(
+                            padding: const EdgeInsets.only(left: Insets.sm),
+                            child: Container(
+                              width: 10,
+                              height: 10,
+                              decoration: BoxDecoration(
+                                color: colors.accent,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
+    );
+
+    // Swipe right: pin/unpin. Swipe left: archive/unarchive (with undo).
+    return Dismissible(
+      key: ValueKey('swipe:${chat.key}'),
+      dismissThresholds: const {
+        DismissDirection.startToEnd: 0.28,
+        DismissDirection.endToStart: 0.34,
+      },
+      background: _SwipeBackground(
+        alignStart: true,
+        color: colors.accent,
+        icon: chat.pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
+        label: l10n.t(chat.pinned ? 'unpin' : 'pin'),
+      ),
+      secondaryBackground: _SwipeBackground(
+        alignStart: false,
+        color: const Color(0xFF5D626C),
+        icon: chat.archived ? Icons.unarchive_outlined : Icons.archive_outlined,
+        label: l10n.t(chat.archived ? 'unarchive' : 'archive'),
+      ),
+      confirmDismiss: (direction) async {
+        HapticFeedback.mediumImpact();
+        if (direction == DismissDirection.startToEnd) {
+          unawaited(_togglePin(chat));
+          return false;
+        }
+        return true;
+      },
+      onDismissed: (_) => unawaited(_archiveFromSwipe(chat)),
+      child: tile,
     );
   }
 
@@ -1479,79 +1679,221 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (ctx) => SafeArea(
         child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(
+            Insets.lg,
+            0,
+            Insets.lg,
+            Insets.lg,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  Insets.lg,
-                  0,
-                  Insets.lg,
-                  Insets.sm,
+              SheetHeader(
+                leading: ChatAvatar(
+                  title: chat.title,
+                  seed: chat.key,
+                  imageUrl: chat.avatarUrl(),
+                  headers: widget.auth.authHeaders(),
+                  radius: 24,
+                  kind: chat.kind,
+                  showBadge: true,
                 ),
-                child: Row(
-                  children: [
-                    ChatAvatar(
-                      title: chat.title,
-                      seed: chat.key,
-                      imageUrl: chat.avatarUrl(),
-                      headers: widget.auth.authHeaders(),
-                      radius: 20,
+                title: chat.title,
+                subtitle: _kindLabel(chat),
+              ),
+              SheetActionGroup(
+                children: [
+                  SheetAction(
+                    icon: chat.pinned
+                        ? Icons.push_pin_outlined
+                        : Icons.push_pin_rounded,
+                    label: chat.pinned ? l10n.t('unpin') : l10n.t('pin'),
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _togglePin(chat);
+                    },
+                  ),
+                  SheetAction(
+                    icon: chat.archived
+                        ? Icons.unarchive_rounded
+                        : Icons.archive_rounded,
+                    label: chat.archived
+                        ? l10n.t('unarchive')
+                        : l10n.t('archive'),
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _toggleArchive(chat);
+                    },
+                  ),
+                  SheetAction(
+                    icon: Icons.edit_rounded,
+                    label: l10n.t('rename'),
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _renameChatDialog(chat);
+                    },
+                  ),
+                  SheetAction(
+                    icon: Icons.done_all_rounded,
+                    label: l10n.t('mark_read'),
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _markRead(chat);
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+enum _ListSection { pinned, all }
+
+class _UnreadBadge extends StatelessWidget {
+  const _UnreadBadge({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = ChatColors.of(context);
+    return Container(
+      constraints: const BoxConstraints(minWidth: 22),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: colors.accent,
+        borderRadius: BorderRadius.circular(Radii.pill),
+      ),
+      child: Text(
+        label,
+        textAlign: TextAlign.center,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: Colors.white,
+          fontWeight: FontWeight.w600,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+  }
+}
+
+/// A plain text tab: the selected one is darker and underlined in cobalt.
+/// The unread count follows the label in small figures.
+class _FilterTab extends StatelessWidget {
+  const _FilterTab({
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = ChatColors.of(context);
+    final fg = selected ? theme.colorScheme.onSurface : colors.muted;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(Radii.sm),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Insets.md),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Spacer(),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: fg,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                     ),
-                    const SizedBox(width: Insets.md),
-                    Expanded(
-                      child: Text(
-                        chat.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(ctx).textTheme.titleMedium,
+                  ),
+                  if (count > 0) ...[
+                    const SizedBox(width: Insets.xs + 1),
+                    Text(
+                      ChatL10n.unreadLabel(count),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colors.accentText,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ],
-                ),
+                ],
               ),
-              const Divider(),
-              ListTile(
-                leading: Icon(
-                  chat.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+              const Spacer(),
+              AnimatedContainer(
+                duration: Motion.fast,
+                height: 2,
+                width: selected ? 24 : 0,
+                decoration: BoxDecoration(
+                  color: colors.accent,
+                  borderRadius: BorderRadius.circular(1),
                 ),
-                title: Text(chat.pinned ? l10n.t('unpin') : l10n.t('pin')),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _togglePin(chat);
-                },
-              ),
-              ListTile(
-                leading: Icon(
-                  chat.archived ? Icons.unarchive : Icons.archive_outlined,
-                ),
-                title: Text(
-                  chat.archived ? l10n.t('unarchive') : l10n.t('archive'),
-                ),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _toggleArchive(chat);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.edit_outlined),
-                title: Text(l10n.t('rename')),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _renameChatDialog(chat);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.done_all),
-                title: Text(l10n.t('mark_read')),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _markRead(chat);
-                },
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SwipeBackground extends StatelessWidget {
+  const _SwipeBackground({
+    required this.alignStart,
+    required this.color,
+    required this.icon,
+    required this.label,
+  });
+
+  final bool alignStart;
+  final Color color;
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final content = [
+      Icon(icon, color: Colors.white, size: 22),
+      const SizedBox(width: Insets.sm),
+      Flexible(
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.labelLarge
+              ?.copyWith(color: Colors.white),
+        ),
+      ),
+    ];
+    return ColoredBox(
+      color: color,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+        child: Align(
+          alignment: alignStart ? Alignment.centerLeft : Alignment.centerRight,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: alignStart ? content : content.reversed.toList(),
           ),
         ),
       ),

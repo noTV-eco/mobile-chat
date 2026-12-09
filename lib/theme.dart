@@ -12,50 +12,74 @@ abstract final class Insets {
   static const double xxl = 32;
 }
 
-/// Corner radii used across cards, bubbles, inputs and sheets.
+/// One modest radius family. Pills only for counts and indicators.
 abstract final class Radii {
+  static const double xs = 4;
   static const double sm = 8;
-  static const double md = 12;
-  static const double lg = 16;
-  static const double xl = 24;
+  static const double md = 10;
+  static const double lg = 12;
+  static const double sheet = 16;
   static const double pill = 999;
 }
 
-/// Durations for implicit animations, so motion feels consistent.
+/// Durations for motion that answers a touch.
 abstract final class Motion {
   static const Duration fast = Duration(milliseconds: 150);
-  static const Duration medium = Duration(milliseconds: 250);
-  static const Duration slow = Duration(milliseconds: 400);
+  static const Duration medium = Duration(milliseconds: 220);
   static const Curve curve = Curves.easeOutCubic;
 }
 
-/// App-specific semantic colors that Material's [ColorScheme] has no slot for.
+/// App colours that Material's [ColorScheme] has no slot for.
 @immutable
 class ChatColors extends ThemeExtension<ChatColors> {
   const ChatColors({
+    required this.ground,
+    required this.surface,
+    required this.line,
+    required this.muted,
+    required this.accent,
+    required this.accentText,
+    required this.own,
+    required this.onOwn,
+    required this.onOwnMuted,
+    required this.selection,
     required this.success,
     required this.warning,
     required this.warningContainer,
-    required this.outgoingBubble,
-    required this.outgoingBorder,
-    required this.incomingBubble,
-    required this.incomingBorder,
-    required this.subtle,
   });
 
-  /// Unlocked encryption, active call.
+  /// Screen background: chat list and timeline.
+  final Color ground;
+
+  /// Others' bubbles, search field, quiet fills.
+  final Color surface;
+
+  /// 1 px dividers between panes and groups.
+  final Color line;
+
+  /// Secondary text and icons.
+  final Color muted;
+
+  /// Cobalt: primary actions, own bubbles, selection, unread counts.
+  final Color accent;
+
+  /// Cobalt tuned for text and thin marks on the ground.
+  final Color accentText;
+
+  /// Own message bubbles.
+  final Color own;
+  final Color onOwn;
+  final Color onOwnMuted;
+
+  /// Selected row / jumped-to message fill.
+  final Color selection;
+
+  /// Encryption on, call live.
   final Color success;
 
   /// Locked encryption, reconnecting.
   final Color warning;
   final Color warningContainer;
-  final Color outgoingBubble;
-  final Color outgoingBorder;
-  final Color incomingBubble;
-  final Color incomingBorder;
-
-  /// Low-emphasis fills (date pills, reply quotes, media cards).
-  final Color subtle;
 
   static ChatColors of(BuildContext context) {
     final theme = Theme.of(context);
@@ -67,131 +91,153 @@ class ChatColors extends ThemeExtension<ChatColors> {
 
   @override
   ChatColors copyWith({
+    Color? ground,
+    Color? surface,
+    Color? line,
+    Color? muted,
+    Color? accent,
+    Color? accentText,
+    Color? own,
+    Color? onOwn,
+    Color? onOwnMuted,
+    Color? selection,
     Color? success,
     Color? warning,
     Color? warningContainer,
-    Color? outgoingBubble,
-    Color? outgoingBorder,
-    Color? incomingBubble,
-    Color? incomingBorder,
-    Color? subtle,
   }) {
     return ChatColors(
+      ground: ground ?? this.ground,
+      surface: surface ?? this.surface,
+      line: line ?? this.line,
+      muted: muted ?? this.muted,
+      accent: accent ?? this.accent,
+      accentText: accentText ?? this.accentText,
+      own: own ?? this.own,
+      onOwn: onOwn ?? this.onOwn,
+      onOwnMuted: onOwnMuted ?? this.onOwnMuted,
+      selection: selection ?? this.selection,
       success: success ?? this.success,
       warning: warning ?? this.warning,
       warningContainer: warningContainer ?? this.warningContainer,
-      outgoingBubble: outgoingBubble ?? this.outgoingBubble,
-      outgoingBorder: outgoingBorder ?? this.outgoingBorder,
-      incomingBubble: incomingBubble ?? this.incomingBubble,
-      incomingBorder: incomingBorder ?? this.incomingBorder,
-      subtle: subtle ?? this.subtle,
     );
   }
 
   @override
   ChatColors lerp(ChatColors? other, double t) {
     if (other == null) return this;
+    Color l(Color a, Color b) => Color.lerp(a, b, t)!;
     return ChatColors(
-      success: Color.lerp(success, other.success, t)!,
-      warning: Color.lerp(warning, other.warning, t)!,
-      warningContainer: Color.lerp(
-        warningContainer,
-        other.warningContainer,
-        t,
-      )!,
-      outgoingBubble: Color.lerp(outgoingBubble, other.outgoingBubble, t)!,
-      outgoingBorder: Color.lerp(outgoingBorder, other.outgoingBorder, t)!,
-      incomingBubble: Color.lerp(incomingBubble, other.incomingBubble, t)!,
-      incomingBorder: Color.lerp(incomingBorder, other.incomingBorder, t)!,
-      subtle: Color.lerp(subtle, other.subtle, t)!,
+      ground: l(ground, other.ground),
+      surface: l(surface, other.surface),
+      line: l(line, other.line),
+      muted: l(muted, other.muted),
+      accent: l(accent, other.accent),
+      accentText: l(accentText, other.accentText),
+      own: l(own, other.own),
+      onOwn: l(onOwn, other.onOwn),
+      onOwnMuted: l(onOwnMuted, other.onOwnMuted),
+      selection: l(selection, other.selection),
+      success: l(success, other.success),
+      warning: l(warning, other.warning),
+      warningContainer: l(warningContainer, other.warningContainer),
     );
   }
 }
 
+/// noTV Chat theme: a neutral ground, one cobalt accent, flat bubbles and
+/// the platform's own type at a modest scale. Hierarchy comes from size,
+/// weight and colour, not from decoration.
 class NoemtChatTheme {
-  static const Color bgDark = Color(0xFF0E1015);
-  static const Color panelDark = Color(0xFF161920);
-  static const Color elevatedDark = Color(0xFF1E222C);
-  static const Color lineDark = Color(0xFF272B35);
-  static const Color accent = Color(0xFFFF3B55);
+  static const Color cobalt = Color(0xFF2A55C9);
+  static const Color cobaltDark = Color(0xFF3A62D6);
+  static const Color cobaltDarkText = Color(0xFF7096FF);
 
-  static const Color bgLight = Color(0xFFF4F5F7);
-  static const Color panelLight = Color(0xFFFFFFFF);
-  static const Color elevatedLight = Color(0xFFF0F2F6);
-  static const Color lineLight = Color(0xFFE1E3E8);
+  static const Color inkLight = Color(0xFF16181D);
+  static const Color inkDark = Color(0xFFECEDEF);
 
-  static const Color whatsappGreen = Color(0xFF25D366);
-  static const Color channelBlue = Color(0xFF3B82F6);
-  static const Color groupPurple = Color(0xFF8B5CF6);
-  static const Color e2eeGold = Color(0xFFF59E0B);
-  static const Color e2eeUnlocked = Color(0xFF10B981);
-
-  static const List<Color> senderPalette = [
-    Color(0xFFFF6B81),
-    Color(0xFF38BDF8),
-    Color(0xFF34D399),
-    Color(0xFFFBBF24),
-    Color(0xFFA78BFA),
-    Color(0xFFFB7185),
-    Color(0xFF2DD4BF),
-    Color(0xFFFB923C),
+  /// Solid person colours for avatar discs (white initial) and sender names.
+  /// Muted on purpose: they identify people, they do not decorate.
+  static const List<Color> people = [
+    Color(0xFFC2410C), // rust
+    Color(0xFF0F766E), // teal
+    Color(0xFF7E22CE), // purple
+    Color(0xFF8A5306), // ochre
+    Color(0xFFBE185D), // raspberry
+    Color(0xFF3F6212), // olive
+    Color(0xFF475569), // slate
   ];
 
-  static Color senderColor(String seed, {String? hexOverride}) {
-    if (hexOverride != null && hexOverride.isNotEmpty) {
-      final clean = hexOverride.replaceFirst('#', '');
-      final parsed = int.tryParse(clean, radix: 16);
-      if (parsed != null) {
-        return Color(clean.length == 6 ? (0xFF000000 | parsed) : parsed);
-      }
-    }
+  /// The same people, lighter, for names on dark surfaces.
+  static const List<Color> peopleOnDark = [
+    Color(0xFFFDA574),
+    Color(0xFF5EDBC8),
+    Color(0xFFD4A6FF),
+    Color(0xFFF7C75E),
+    Color(0xFFF79AC6),
+    Color(0xFFB5E36A),
+    Color(0xFFC6D0DE),
+  ];
+
+  static int _slot(String seed, String? hexOverride) {
+    final key = (hexOverride != null && hexOverride.isNotEmpty)
+        ? hexOverride.toLowerCase()
+        : seed;
     var hash = 0;
-    for (final unit in seed.codeUnits) {
+    for (final unit in key.codeUnits) {
       hash = (hash * 31 + unit) & 0x7FFFFFFF;
     }
-    return senderPalette[hash % senderPalette.length];
+    return hash % people.length;
   }
 
+  /// Avatar disc colour for a person or room. A server-sent colour only picks
+  /// the slot, so every colour stays inside the app's set.
+  static Color senderColor(String seed, {String? hexOverride}) =>
+      people[_slot(seed, hexOverride)];
+
+  /// [senderColor] as text on the current background.
+  static Color senderTextColor(
+    Brightness brightness,
+    String seed, {
+    String? hexOverride,
+  }) => brightness == Brightness.dark
+      ? peopleOnDark[_slot(seed, hexOverride)]
+      : people[_slot(seed, hexOverride)];
+
   static const ChatColors lightColors = ChatColors(
-    // Darker shades than the dark-theme accents so small icons/text keep contrast on white.
-    success: Color(0xFF047857),
+    ground: Color(0xFFFFFFFF),
+    surface: Color(0xFFF1F2F4),
+    line: Color(0xFFE3E5E8),
+    muted: Color(0xFF5D626C),
+    accent: cobalt,
+    accentText: cobalt,
+    own: cobalt,
+    onOwn: Colors.white,
+    onOwnMuted: Color(0xD9FFFFFF),
+    selection: Color(0xFFE6ECFA),
+    success: Color(0xFF15803D),
     warning: Color(0xFFB45309),
-    warningContainer: Color(0xFFFEF3C7),
-    outgoingBubble: Color(0xFFFFE8EC),
-    outgoingBorder: Color(0xFFFFC9D2),
-    incomingBubble: panelLight,
-    incomingBorder: lineLight,
-    subtle: elevatedLight,
+    warningContainer: Color(0xFFFDF1E3),
   );
 
   static const ChatColors darkColors = ChatColors(
-    success: e2eeUnlocked,
-    warning: e2eeGold,
-    warningContainer: Color(0xFF3A2A0A),
-    outgoingBubble: Color(0xFF3F1820),
-    outgoingBorder: Color(0xFF64222F),
-    incomingBubble: panelDark,
-    incomingBorder: lineDark,
-    subtle: elevatedDark,
+    ground: Color(0xFF18181A),
+    surface: Color(0xFF26272A),
+    line: Color(0xFF34353A),
+    muted: Color(0xFFA3A7AF),
+    accent: cobaltDark,
+    accentText: cobaltDarkText,
+    own: cobaltDark,
+    onOwn: Colors.white,
+    onOwnMuted: Color(0xD9FFFFFF),
+    selection: Color(0xFF242C42),
+    success: Color(0xFF4ADE80),
+    warning: Color(0xFFFBBF24),
+    warningContainer: Color(0xFF3A2E14),
   );
 
-  static ThemeData light() => _build(
-    brightness: Brightness.light,
-    background: bgLight,
-    panel: panelLight,
-    elevated: elevatedLight,
-    line: lineLight,
-    colors: lightColors,
-  );
+  static ThemeData light() => _build(Brightness.light, lightColors);
 
-  static ThemeData dark() => _build(
-    brightness: Brightness.dark,
-    background: bgDark,
-    panel: panelDark,
-    elevated: elevatedDark,
-    line: lineDark,
-    colors: darkColors,
-  );
+  static ThemeData dark() => _build(Brightness.dark, darkColors);
 
   /// System bar style for [brightness]: transparent bars (edge-to-edge) with
   /// icons that contrast with the app background.
@@ -210,181 +256,345 @@ class NoemtChatTheme {
     );
   }
 
-  static ThemeData _build({
-    required Brightness brightness,
-    required Color background,
-    required Color panel,
-    required Color elevated,
-    required Color line,
-    required ChatColors colors,
-  }) {
-    final isDark = brightness == Brightness.dark;
-    final scheme =
-        ColorScheme.fromSeed(
-          seedColor: accent,
-          brightness: brightness,
-          surface: panel,
-        ).copyWith(
-          // Keep the brand red as primary; the light tone is darkened for >= 4.5:1 on white.
-          primary: isDark ? accent : const Color(0xFFD0183A),
-          onPrimary: Colors.white,
-          outlineVariant: line,
-          surfaceContainerLowest: background,
-          surfaceContainerLow: background,
-          surfaceContainer: panel,
-          surfaceContainerHigh: elevated,
-          surfaceContainerHighest: elevated,
-        );
-
-    final base = ThemeData(
-      useMaterial3: true,
-      brightness: brightness,
-      colorScheme: scheme,
-      scaffoldBackgroundColor: background,
-      canvasColor: panel,
-      dividerColor: line,
-      extensions: [colors],
+  static ColorScheme _scheme(Brightness b, ChatColors c) {
+    final dark = b == Brightness.dark;
+    final ink = dark ? inkDark : inkLight;
+    return ColorScheme(
+      brightness: b,
+      primary: c.accentText,
+      onPrimary: dark ? const Color(0xFF0E1630) : Colors.white,
+      primaryContainer: c.selection,
+      onPrimaryContainer: ink,
+      secondary: c.accentText,
+      onSecondary: dark ? const Color(0xFF0E1630) : Colors.white,
+      secondaryContainer: c.selection,
+      onSecondaryContainer: ink,
+      tertiary: c.success,
+      onTertiary: dark ? const Color(0xFF0B2414) : Colors.white,
+      error: dark ? const Color(0xFFFF8A80) : const Color(0xFFC62828),
+      onError: dark ? const Color(0xFF3B0907) : Colors.white,
+      errorContainer: dark ? const Color(0xFF3D1F1D) : const Color(0xFFFCE8E6),
+      onErrorContainer: dark
+          ? const Color(0xFFFFDAD6)
+          : const Color(0xFF5F1411),
+      surface: c.ground,
+      onSurface: ink,
+      onSurfaceVariant: c.muted,
+      surfaceDim: c.surface,
+      surfaceBright: c.ground,
+      surfaceContainerLowest: c.ground,
+      surfaceContainerLow: c.ground,
+      surfaceContainer: c.surface,
+      surfaceContainerHigh: c.surface,
+      surfaceContainerHighest: dark
+          ? const Color(0xFF303135)
+          : const Color(0xFFE8EAED),
+      outline: dark ? const Color(0xFF5B5E66) : const Color(0xFFB9BDC4),
+      outlineVariant: c.line,
+      shadow: Colors.black,
+      scrim: Colors.black,
+      inverseSurface: dark ? inkDark : const Color(0xFF23252B),
+      onInverseSurface: dark ? inkLight : inkDark,
+      inversePrimary: dark ? cobalt : cobaltDarkText,
+      surfaceTint: Colors.transparent,
     );
-    final text = base.textTheme;
+  }
 
-    final inputBorder = OutlineInputBorder(
+  static ThemeData _build(Brightness brightness, ChatColors c) {
+    final dark = brightness == Brightness.dark;
+    final scheme = _scheme(brightness, c);
+    final base = ThemeData(useMaterial3: true, brightness: brightness);
+    final t = base.textTheme.apply(
+      bodyColor: scheme.onSurface,
+      displayColor: scheme.onSurface,
+    );
+    // Modest scale: 12 / 14 / 16 / 20 / 28, weights 400 / 500 / 600.
+    final text = t.copyWith(
+      headlineMedium: t.headlineMedium?.copyWith(
+        fontSize: 28,
+        height: 1.2,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.2,
+      ),
+      headlineSmall: t.headlineSmall?.copyWith(
+        fontSize: 24,
+        height: 1.2,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.1,
+      ),
+      titleLarge: t.titleLarge?.copyWith(
+        fontSize: 20,
+        height: 1.25,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0,
+      ),
+      titleMedium: t.titleMedium?.copyWith(
+        fontSize: 16,
+        height: 1.3,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0,
+      ),
+      titleSmall: t.titleSmall?.copyWith(
+        fontSize: 14,
+        height: 1.3,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0,
+      ),
+      bodyLarge: t.bodyLarge?.copyWith(
+        fontSize: 16,
+        height: 1.4,
+        letterSpacing: 0,
+      ),
+      bodyMedium: t.bodyMedium?.copyWith(
+        fontSize: 14,
+        height: 1.4,
+        letterSpacing: 0,
+      ),
+      bodySmall: t.bodySmall?.copyWith(
+        fontSize: 12,
+        height: 1.35,
+        letterSpacing: 0,
+        color: c.muted,
+      ),
+      labelLarge: t.labelLarge?.copyWith(
+        fontSize: 14,
+        fontWeight: FontWeight.w500,
+        letterSpacing: 0,
+      ),
+      labelMedium: t.labelMedium?.copyWith(
+        fontSize: 12,
+        fontWeight: FontWeight.w500,
+        letterSpacing: 0,
+      ),
+      labelSmall: t.labelSmall?.copyWith(
+        fontSize: 12,
+        fontWeight: FontWeight.w400,
+        letterSpacing: 0,
+      ),
+    );
+
+    final fieldBorder = OutlineInputBorder(
       borderRadius: BorderRadius.circular(Radii.md),
-      borderSide: BorderSide(color: line),
+      borderSide: BorderSide.none,
     );
-    const buttonShape = StadiumBorder();
+    final buttonShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(Radii.md),
+    );
     const buttonMin = Size(64, 48);
+    final buttonText = text.labelLarge?.copyWith(
+      fontSize: 15,
+      fontWeight: FontWeight.w600,
+    );
 
     return base.copyWith(
-      textTheme: text.copyWith(
-        headlineSmall: text.headlineSmall?.copyWith(
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.2,
-        ),
-        titleLarge: text.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-        titleMedium: text.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-        labelLarge: text.labelLarge?.copyWith(fontWeight: FontWeight.w600),
-        bodySmall: text.bodySmall?.copyWith(
-          color: scheme.onSurfaceVariant,
-          height: 1.35,
-        ),
-      ),
-      dividerTheme: DividerThemeData(color: line, thickness: 1, space: 1),
+      colorScheme: scheme,
+      textTheme: text,
+      scaffoldBackgroundColor: c.ground,
+      canvasColor: c.ground,
+      dividerColor: c.line,
+      extensions: [c],
+      iconTheme: IconThemeData(color: scheme.onSurface, size: 24),
+      dividerTheme: DividerThemeData(color: c.line, thickness: 1, space: 1),
       appBarTheme: AppBarTheme(
-        backgroundColor: panel,
+        backgroundColor: c.ground,
         foregroundColor: scheme.onSurface,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
+        titleTextStyle: text.titleLarge,
         systemOverlayStyle: overlayStyle(brightness),
       ),
       cardTheme: CardThemeData(
-        color: panel,
+        color: c.surface,
         elevation: 0,
         margin: EdgeInsets.zero,
-        clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Radii.lg),
-          side: BorderSide(color: line),
         ),
       ),
       listTileTheme: ListTileThemeData(
         contentPadding: const EdgeInsets.symmetric(horizontal: Insets.lg),
-        selectedColor: scheme.primary,
-        selectedTileColor: scheme.primary.withValues(alpha: 0.10),
-        iconColor: scheme.onSurfaceVariant,
+        iconColor: c.muted,
+        textColor: scheme.onSurface,
+        titleTextStyle: text.bodyLarge,
+        subtitleTextStyle: text.bodySmall,
+        selectedColor: c.accentText,
+        selectedTileColor: c.selection,
+        minVerticalPadding: Insets.sm,
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: elevated,
+        fillColor: c.surface,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: Insets.lg,
           vertical: 14,
         ),
-        border: inputBorder,
-        enabledBorder: inputBorder,
-        focusedBorder: inputBorder.copyWith(
-          borderSide: BorderSide(color: scheme.primary, width: 1.6),
+        border: fieldBorder,
+        enabledBorder: fieldBorder,
+        disabledBorder: fieldBorder,
+        focusedBorder: fieldBorder.copyWith(
+          borderSide: BorderSide(color: c.accentText, width: 1.5),
         ),
-        errorBorder: inputBorder.copyWith(
+        errorBorder: fieldBorder.copyWith(
           borderSide: BorderSide(color: scheme.error),
         ),
-        focusedErrorBorder: inputBorder.copyWith(
-          borderSide: BorderSide(color: scheme.error, width: 1.6),
+        focusedErrorBorder: fieldBorder.copyWith(
+          borderSide: BorderSide(color: scheme.error, width: 1.5),
         ),
-        hintStyle: TextStyle(color: scheme.onSurfaceVariant),
+        labelStyle: text.bodyLarge?.copyWith(color: c.muted),
+        floatingLabelStyle: text.bodyMedium?.copyWith(color: c.accentText),
+        hintStyle: text.bodyLarge?.copyWith(color: c.muted),
+        helperStyle: text.bodySmall,
+        helperMaxLines: 3,
+        prefixIconColor: c.muted,
+        suffixIconColor: c.muted,
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           minimumSize: buttonMin,
+          padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
           shape: buttonShape,
-          textStyle: text.labelLarge?.copyWith(fontWeight: FontWeight.w600),
+          textStyle: buttonText,
+          backgroundColor: c.accent,
+          foregroundColor: Colors.white,
+          disabledBackgroundColor: c.surface,
+          disabledForegroundColor: c.muted,
+          elevation: 0,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           minimumSize: buttonMin,
+          padding: const EdgeInsets.symmetric(horizontal: Insets.lg),
           shape: buttonShape,
-          side: BorderSide(color: line),
+          side: BorderSide(color: scheme.outline),
+          foregroundColor: scheme.onSurface,
+          textStyle: buttonText,
         ),
       ),
       textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+        style: TextButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.symmetric(horizontal: Insets.md),
+          foregroundColor: c.accentText,
+          textStyle: buttonText,
+          shape: buttonShape,
+        ),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: IconButton.styleFrom(
+          foregroundColor: scheme.onSurface,
+          minimumSize: const Size(48, 48),
+        ),
+      ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: c.surface,
+        foregroundColor: scheme.onSurface,
+        elevation: 0,
+        focusElevation: 0,
+        hoverElevation: 0,
+        highlightElevation: 0,
+        shape: const CircleBorder(),
       ),
       chipTheme: ChipThemeData(
         showCheckmark: false,
-        side: BorderSide(color: line),
-        backgroundColor: panel,
-        selectedColor: scheme.primary.withValues(alpha: isDark ? 0.24 : 0.14),
-        labelStyle: text.labelLarge?.copyWith(color: scheme.onSurface),
+        backgroundColor: c.surface,
+        selectedColor: c.accent,
+        side: BorderSide.none,
+        labelStyle: text.labelLarge,
+        secondaryLabelStyle: text.labelLarge?.copyWith(color: Colors.white),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(Radii.pill),
+          borderRadius: BorderRadius.circular(Radii.sm),
         ),
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
         style: SegmentedButton.styleFrom(
-          minimumSize: const Size(0, 48),
-          side: BorderSide(color: line),
+          minimumSize: const Size(0, 44),
+          side: BorderSide(color: c.line),
+          shape: buttonShape,
+          selectedBackgroundColor: c.selection,
+          selectedForegroundColor: c.accentText,
+          foregroundColor: scheme.onSurface,
+          textStyle: text.labelLarge,
         ),
       ),
       badgeTheme: BadgeThemeData(
-        backgroundColor: scheme.primary,
-        textColor: scheme.onPrimary,
+        backgroundColor: c.accent,
+        textColor: Colors.white,
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: c.accentText,
+        linearTrackColor: c.surface,
+        circularTrackColor: Colors.transparent,
+        linearMinHeight: 2,
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? Colors.white : c.muted,
+        ),
+        trackColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? c.accent : c.surface,
+        ),
+        trackOutlineColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? c.accent : scheme.outline,
+        ),
+      ),
+      scrollbarTheme: ScrollbarThemeData(
+        thumbColor: WidgetStatePropertyAll(c.muted.withValues(alpha: 0.4)),
+        thickness: const WidgetStatePropertyAll(3),
+        radius: const Radius.circular(2),
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: panel,
-        modalBackgroundColor: panel,
+        backgroundColor: c.ground,
+        modalBackgroundColor: c.ground,
         surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        modalElevation: 0,
         showDragHandle: true,
-        dragHandleColor: scheme.onSurfaceVariant.withValues(alpha: 0.4),
+        dragHandleColor: scheme.outline,
+        dragHandleSize: const Size(32, 4),
+        modalBarrierColor: Colors.black.withValues(alpha: dark ? 0.6 : 0.32),
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(Radii.xl)),
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(Radii.sheet),
+          ),
         ),
         clipBehavior: Clip.antiAlias,
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: panel,
+        backgroundColor: c.ground,
         surfaceTintColor: Colors.transparent,
+        elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(Radii.xl),
+          borderRadius: BorderRadius.circular(Radii.sheet),
         ),
-        titleTextStyle: text.titleLarge?.copyWith(
-          fontWeight: FontWeight.w700,
-          color: scheme.onSurface,
-        ),
+        titleTextStyle: text.titleLarge,
+        contentTextStyle: text.bodyMedium?.copyWith(color: c.muted),
+        barrierColor: Colors.black.withValues(alpha: dark ? 0.6 : 0.32),
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
+        elevation: 0,
+        backgroundColor: scheme.inverseSurface,
+        contentTextStyle: text.bodyMedium?.copyWith(
+          color: scheme.onInverseSurface,
+        ),
+        actionTextColor: dark ? cobalt : cobaltDarkText,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Radii.md),
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
-        color: panel,
+        color: dark ? c.surface : c.ground,
         surfaceTintColor: Colors.transparent,
+        elevation: 3,
+        shadowColor: Colors.black.withValues(alpha: 0.25),
+        textStyle: text.bodyLarge,
+        labelTextStyle: WidgetStatePropertyAll(text.bodyLarge),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(Radii.md),
-          side: BorderSide(color: line),
+          borderRadius: BorderRadius.circular(Radii.lg),
+          side: BorderSide(color: c.line),
         ),
       ),
       tooltipTheme: TooltipThemeData(

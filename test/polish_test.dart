@@ -234,7 +234,7 @@ void main() {
 
       FilledButton button() =>
           tester.widget<FilledButton>(find.byType(FilledButton));
-      expect(find.byType(Image), findsOneWidget); // brand logo
+      expect(find.text('Step 1 of 2'), findsOneWidget);
       expect(button().onPressed, isNull);
 
       await tester.enterText(
