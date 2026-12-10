@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:noemt_m3e/noemt_m3e.dart';
 
 import '../../theme.dart';
 
@@ -52,10 +53,19 @@ class StateMessage extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     ExcludeSemantics(
-                      child: Icon(
-                        icon,
-                        size: 40,
-                        color: isError ? theme.colorScheme.error : colors.muted,
+                      child: M3eShapeAvatar(
+                        spec: isError ? M3eShapeSpec.sunny : M3eShapeSpec.cookie9,
+                        size: 88,
+                        background: isError
+                            ? theme.colorScheme.errorContainer
+                            : theme.colorScheme.secondaryContainer,
+                        child: Icon(
+                          icon,
+                          size: 36,
+                          color: isError
+                              ? theme.colorScheme.onErrorContainer
+                              : theme.colorScheme.onSecondaryContainer,
+                        ),
                       ),
                     ),
                     const SizedBox(height: Insets.lg),
