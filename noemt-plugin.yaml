@@ -4,6 +4,8 @@ kind: client
 version: 1.0.0
 repo: https://git.noemt.dev/noemt/mobile-chat.git
 description: Dedicated Flutter Android and iOS phone/tablet Telegram and WhatsApp-bridge client with adaptive split pane, live WebSocket updates, group info, voice chat controls, and optional E2EE.
+# Owner-only like the chat service it talks to (the owner's Telegram account): no download offered to other accounts.
+access: owner
 requires:
   - sso
   - chat
