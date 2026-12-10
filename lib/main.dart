@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:noemt_m3e/noemt_m3e.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'i18n/chat_errors.dart';
@@ -42,7 +43,6 @@ class NoemtChatApp extends StatefulWidget {
 }
 
 class _NoemtChatAppState extends State<NoemtChatApp> {
-  static const _prefTheme = 'noemt_chat_theme';
   static const _prefLang = 'noemt_chat_lang';
 
   late final ChatAuthClient _auth = widget.auth ?? ChatAuthClient();
@@ -52,12 +52,17 @@ class _NoemtChatAppState extends State<NoemtChatApp> {
   ChatSession? _session;
   bool _checking = true;
   Object? _startupError;
-  ThemeMode _themeMode = ThemeMode.system;
+  late final AccountThemeController _theme = AccountThemeController(
+    headers: () => ssoCookieHeaders(_auth.cookie),
+    fallbackSeed: NoemtChatTheme.accentSeed,
+    onSignedOut: _bootstrap,
+  );
   String? _languageOverride;
 
   @override
   void initState() {
     super.initState();
+    _theme.start();
     _bootstrap();
   }
 
@@ -70,15 +75,9 @@ class _NoemtChatAppState extends State<NoemtChatApp> {
     }
     try {
       final prefs = await SharedPreferences.getInstance();
-      final savedTheme = prefs.getString(_prefTheme);
       final savedLang = prefs.getString(_prefLang);
       if (mounted) {
         setState(() {
-          _themeMode = switch (savedTheme) {
-            'light' => ThemeMode.light,
-            'dark' => ThemeMode.dark,
-            _ => ThemeMode.system,
-          };
           _languageOverride = (savedLang == 'en' || savedLang == 'de')
               ? savedLang
               : null;
@@ -93,6 +92,7 @@ class _NoemtChatAppState extends State<NoemtChatApp> {
           _session = session.ssoAuthenticated ? session : null;
           _checking = false;
         });
+        _syncTheme();
       }
     } catch (e) {
       if (mounted) {
@@ -104,16 +104,30 @@ class _NoemtChatAppState extends State<NoemtChatApp> {
     }
   }
 
+  /// Light/dark is part of the account theme: changing it here changes it on every device.
   Future<void> _setThemeMode(ThemeMode mode) async {
-    setState(() => _themeMode = mode);
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_prefTheme, switch (mode) {
-        ThemeMode.light => 'light',
-        ThemeMode.dark => 'dark',
-        ThemeMode.system => 'system',
-      });
-    } catch (_) {}
+    await _theme.update(
+      _theme.effective.copyWith(
+        mode: switch (mode) {
+          ThemeMode.light => 'light',
+          ThemeMode.dark => 'dark',
+          ThemeMode.system => 'auto',
+        },
+      ),
+    );
+  }
+
+  void _syncTheme() => _session == null ? _theme.disconnect() : _theme.connect();
+
+  void _setSession(ChatSession? s) {
+    setState(() => _session = s);
+    _syncTheme();
+  }
+
+  @override
+  void dispose() {
+    _theme.dispose();
+    super.dispose();
   }
 
   Future<void> _setLanguageOverride(String? lang) async {
@@ -167,7 +181,7 @@ class _NoemtChatAppState extends State<NoemtChatApp> {
         auth: _auth,
         l10n: l10n,
         initialSession: _session,
-        onAuthenticated: (s) => setState(() => _session = s),
+        onAuthenticated: _setSession,
       );
     } else {
       stage = 'home';
@@ -177,33 +191,35 @@ class _NoemtChatAppState extends State<NoemtChatApp> {
         e2ee: _e2ee,
         session: _session!,
         l10n: l10n,
-        themeMode: _themeMode,
+        themeMode: _theme.themeMode,
         languageOverride: _languageOverride,
         onThemeModeChanged: _setThemeMode,
         onLanguageChanged: _setLanguageOverride,
-        onSessionChanged: (s) => setState(() => _session = s),
+        onSessionChanged: _setSession,
         enableLiveSocket: widget.enableLiveSocket,
       );
     }
 
-    return MaterialApp(
+    return AccountThemeBuilder(
+      controller: _theme,
+      builder: (context, _, _, mode) => MaterialApp(
       title: l10n.t('app_title'),
       debugShowCheckedModeBanner: false,
       locale: l10n.locale,
       supportedLocales: const [Locale('en'), Locale('de')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: NoemtChatTheme.light(),
-      darkTheme: NoemtChatTheme.dark(),
-      themeMode: _themeMode,
+      theme: NoemtChatTheme.light(_theme.effective),
+      darkTheme: NoemtChatTheme.dark(_theme.effective),
+      themeMode: mode,
       builder: (context, child) {
-        final brightness = switch (_themeMode) {
+        final brightness = switch (mode) {
           ThemeMode.light => Brightness.light,
           ThemeMode.dark => Brightness.dark,
           ThemeMode.system => MediaQuery.platformBrightnessOf(context),
         };
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: NoemtChatTheme.overlayStyle(brightness),
-          child: child ?? const SizedBox.shrink(),
+          child: M3eScale.wrap(context, child),
         );
       },
       home: AnimatedSwitcher(
@@ -211,6 +227,7 @@ class _NoemtChatAppState extends State<NoemtChatApp> {
         switchInCurve: Motion.curve,
         switchOutCurve: Curves.easeIn,
         child: KeyedSubtree(key: ValueKey(stage), child: home),
+      ),
       ),
     );
   }

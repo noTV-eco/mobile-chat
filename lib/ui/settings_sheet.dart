@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:noemt_m3e/noemt_m3e.dart';
 
 import '../i18n/chat_l10n.dart';
 import '../models/chat_models.dart';
@@ -109,9 +110,12 @@ class ChatSettingsSheet extends StatelessWidget {
                   label: _SegmentLabel(l10n.t('theme_dark')),
                 ),
               ],
-              selected: {themeMode},
+              // Live from the account theme, so the choice shows at once (and changes made elsewhere too).
+              selected: {AccountThemeScope.maybeOf(context)?.themeMode ?? themeMode},
               onSelectionChanged: (sel) => onThemeModeChanged(sel.first),
             ),
+            const SizedBox(height: Insets.sm),
+            const AppearanceTile(),
             SectionHeading(
               l10n.t('language'),
               padding: const EdgeInsets.fromLTRB(
