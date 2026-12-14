@@ -136,7 +136,7 @@ class ChatApi {
     try {
       final data = await _getJson('/api/language');
       final lang = data['language']?.toString();
-      return (lang == 'en' || lang == 'de') ? lang : null;
+      return (lang == 'ru' || lang == 'en' || lang == 'de') ? lang : null;
     } catch (_) {
       return null;
     }

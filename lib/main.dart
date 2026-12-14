@@ -78,7 +78,7 @@ class _NoemtChatAppState extends State<NoemtChatApp> {
       final savedLang = prefs.getString(_prefLang);
       if (mounted) {
         setState(() {
-          _languageOverride = (savedLang == 'en' || savedLang == 'de')
+          _languageOverride = (savedLang == 'ru' || savedLang == 'en' || savedLang == 'de')
               ? savedLang
               : null;
         });
@@ -206,7 +206,7 @@ class _NoemtChatAppState extends State<NoemtChatApp> {
       title: l10n.t('app_title'),
       debugShowCheckedModeBanner: false,
       locale: l10n.locale,
-      supportedLocales: const [Locale('en'), Locale('de')],
+      supportedLocales: const [Locale('en'), Locale('de'), Locale('ru')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: NoemtChatTheme.light(_theme.effective),
       darkTheme: NoemtChatTheme.dark(_theme.effective),

@@ -235,7 +235,7 @@ class ChatAuthClient {
           .timeout(const Duration(seconds: 10));
       if (langResp.statusCode == 200) {
         final lang = _json(langResp)['language']?.toString();
-        if (lang == 'en' || lang == 'de') language = lang;
+        if (lang == 'ru' || lang == 'en' || lang == 'de') language = lang;
       }
     } catch (_) {}
 

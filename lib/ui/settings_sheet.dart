@@ -140,6 +140,10 @@ class ChatSettingsSheet extends StatelessWidget {
                   value: 'de',
                   label: _SegmentLabel(l10n.t('lang_de')),
                 ),
+                ButtonSegment(
+                  value: 'ru',
+                  label: _SegmentLabel(l10n.t('lang_ru')),
+                ),
               ],
               selected: {languageOverride ?? 'auto'},
               onSelectionChanged: (sel) {
